@@ -24,12 +24,17 @@ describe("normalizeSellsyStatus", () => {
     ["cancelled", "missing"],
     ["Expiré", "missing"],
     ["expired", "missing"],
+    ["pending-submission", "pending"],
+    ["En  cours de soumission", "pending"],
+    ["  Actif  ", "signed"],
+    ["constructor", "unknown"],
+    ["toString", "unknown"],
     ["weird_new_status", "unknown"],
     ["", "unknown"],
     [null, "unknown"],
     [undefined, "unknown"],
   ])("%s -> %s", (raw, expected) => {
-    expect(normalizeSellsyStatus(raw as string | null | undefined)).toBe(expected);
+    expect(normalizeSellsyStatus(raw)).toBe(expected);
   });
 });
 

@@ -26,7 +26,7 @@ const STATUS_MAP: Record<string, MandateState> = {
 function normalizeKey(raw: string): string {
   return raw
     .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .trim()
     .replace(/[\s-]+/g, "_");
@@ -35,7 +35,8 @@ function normalizeKey(raw: string): string {
 /** Unrecognised statuses map to "unknown" (never "missing") to avoid false alerts. */
 export function normalizeSellsyStatus(raw: string | null | undefined): MandateState {
   if (!raw) return "unknown";
-  return STATUS_MAP[normalizeKey(raw)] ?? "unknown";
+  const key = normalizeKey(raw);
+  return Object.prototype.hasOwnProperty.call(STATUS_MAP, key) ? STATUS_MAP[key] : "unknown";
 }
 
 const RANK: Record<MandateState, number> = { signed: 3, pending: 2, missing: 1, unknown: 0 };
