@@ -78,10 +78,7 @@ Deno.serve(async (req) => {
   try {
     await requireAdmin(req);
 
-    let body: { mode?: string } = {};
-    try {
-      body = await req.json();
-    } catch { /* empty body -> no mode */ }
+    const body: { mode?: string } = (await req.json().catch(() => ({}))) ?? {};
 
     if (body.mode !== "probe") return errorResponse(400, "Unknown mode");
 

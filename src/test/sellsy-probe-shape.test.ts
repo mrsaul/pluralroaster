@@ -48,4 +48,12 @@ describe("describeShape", () => {
     expect(describeShape({ raw_text_length: 5 }).count).toBe(0);
     expect(describeShape([{ status: "x" }]).count).toBe(1);
   });
+
+  it("ignores address-like parents and loose status-ish keys", () => {
+    const out = describeShape({ data: [{ status: "ok", address: { state: "Ile de France" }, billing_address: { state: "Paris" }, statusNote: "free text", mandate_status: "active", legalState: "SAS" }] });
+    expect(JSON.stringify(out)).not.toContain("Ile de France");
+    expect(JSON.stringify(out)).not.toContain("Paris");
+    expect(JSON.stringify(out)).not.toContain("free text");
+    expect(out.status_values).toEqual({ ok: 1, active: 1, SAS: 1 });
+  });
 });

@@ -79,8 +79,14 @@ export function getSellsyApiBaseUrl() {
   return SELLSY_DEFAULT_API_BASE_URL;
 }
 
-export async function getSellsyToken(): Promise<string> {
-  const response = await fetch(SELLSY_TOKEN_URL, {
+export async function getSellsyToken(timeoutMs = DEFAULT_TIMEOUT_MS): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetch(SELLSY_TOKEN_URL, {
+    signal: controller.signal,
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({
@@ -88,8 +94,14 @@ export async function getSellsyToken(): Promise<string> {
       client_id: requireEnv(Deno.env.get("SELLSY_CLIENT_ID"), "SELLSY_CLIENT_ID"),
       client_secret: requireEnv(Deno.env.get("SELLSY_CLIENT_SECRET"), "SELLSY_CLIENT_SECRET"),
     }),
-  });
-  const text = await response.text();
+    });
+    text = await response.text();
+  } catch (err) {
+    if (controller.signal.aborted) throw new SellsyTimeoutError("token", timeoutMs);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
   let token: string | null = null;
   try {
     const parsed = text ? JSON.parse(text) : {};

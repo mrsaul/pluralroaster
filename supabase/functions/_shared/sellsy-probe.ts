@@ -8,7 +8,10 @@ export type Shape = {
   count: number;
 };
 
-const STATUS_KEY = /status|state/i;
+const STATUS_KEY = /^(.*_)?(status|state)$/i;
+const STATUS_KEY_CAMEL = /^[a-z]+(Status|State)$/;
+const ADDRESS_PARENT = /address|billing|delivery|location/i;
+const isStatusKey = (k: string) => STATUS_KEY.test(k) || STATUS_KEY_CAMEL.test(k);
 const SAFE_STATUS_VALUE = /^[A-Za-z0-9_\- ]{1,40}$/;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -32,7 +35,7 @@ export function describeShape(json: unknown): Shape {
   const statusValues: Record<string, number> = {};
 
   const countStatus = (key: string, value: unknown) => {
-    if (STATUS_KEY.test(key) && typeof value === "string" && SAFE_STATUS_VALUE.test(value)) {
+    if (isStatusKey(key) && typeof value === "string" && SAFE_STATUS_VALUE.test(value)) {
       statusValues[value] = (statusValues[value] ?? 0) + 1;
     }
   };
@@ -46,7 +49,7 @@ export function describeShape(json: unknown): Shape {
         const set = nested.get(key) ?? new Set<string>();
         for (const [k2, v2] of Object.entries(value)) {
           set.add(k2);
-          countStatus(k2, v2);
+          if (!ADDRESS_PARENT.test(key)) countStatus(k2, v2);
         }
         nested.set(key, set);
       }
