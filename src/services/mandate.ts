@@ -44,7 +44,9 @@ export async function getMyMandate(): Promise<MyMandate | null> {
   if (mandateRes.error) throw mandateRes.error;
   if (companyRes.error) throw companyRes.error;
 
-  const exempt = companyRes.data?.mandate_exempt === true;
+  // Fail closed: without the companies row we cannot tell if the company is exempt.
+  if (!companyRes.data) return { state: "unknown", exempt: false, linkRequestedAt: null };
+  const exempt = companyRes.data.mandate_exempt === true;
   if (!mandateRes.data) return { state: "unknown", exempt, linkRequestedAt: null };
   return {
     state: mandateRes.data.state as MandateState,
