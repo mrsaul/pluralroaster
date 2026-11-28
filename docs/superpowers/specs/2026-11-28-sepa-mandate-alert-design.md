@@ -285,3 +285,6 @@ Each production step needs the owner's OK.
   - The send step is documented as "available upon request only" and returns 403 when no email account is connected. **It is not tested yet**, because SAUL TEST (208) has no main contact in Sellsy.
   - So the link request always tries render and then send. Any non-2xx at either step falls back to the owner email.
 - **No mandate-creation endpoint exists.** The GoCardless invitation email carries the signing link itself, so the "create a request first" path is not needed.
+- **Render test, after SAUL TEST got a main contact** (email = owner's): six body shapes for the render endpoint all returned 400 (company+contact in `related`, contact only, `contact` typed people/contact/company, `individual`). Nothing was created or sent.
+  - **Decision for this release:** the button always uses the owner-email fallback.
+  - **To enable automatic sending later:** Sellsy support must explain the render body for `gocardless_mandate_request` and enable `/v2/email/send` for the account.
