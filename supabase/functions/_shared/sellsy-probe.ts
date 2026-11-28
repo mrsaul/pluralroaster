@@ -110,3 +110,15 @@ export function describeRelated(json: unknown): {
   if (kind !== "array") return { related_shape: { kind: kind ?? "absent" }, firstCompanyId: null };
   return { related_shape: { kind, item_keys: [...keys].sort(), type_counts: types }, firstCompanyId };
 }
+
+const SAFE_MESSAGE = /^[A-Za-z0-9 .,:;'"_\-()\/\[\]]{1,200}$/;
+
+/** Error text from a Sellsy error body, only if it looks like a short generic message. */
+export function safeErrorMessage(json: unknown): string {
+  let msg: unknown;
+  if (isRecord(json)) {
+    const err = json.error;
+    msg = (isRecord(err) ? err.message : undefined) ?? json.message ?? (typeof err === "string" ? err : undefined);
+  }
+  return typeof msg === "string" && !msg.includes("@") && SAFE_MESSAGE.test(msg) ? msg : "[redacted]";
+}

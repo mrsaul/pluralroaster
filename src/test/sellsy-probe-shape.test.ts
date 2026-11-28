@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { describeShape, describeRelated, linkHosts } from "../../supabase/functions/_shared/sellsy-probe";
+import { describeShape, describeRelated, linkHosts, safeErrorMessage } from "../../supabase/functions/_shared/sellsy-probe";
 
 const fixture = {
   data: [
@@ -77,5 +77,20 @@ describe("describeRelated", () => {
   });
   it("reports typeof for non-arrays", () => {
     expect(describeRelated({ data: [{ related: { id: 1 } }] }).related_shape).toEqual({ kind: "object" });
+  });
+});
+
+describe("safeErrorMessage", () => {
+  it("passes short generic messages", () => {
+    expect(safeErrorMessage({ error: { message: "System template requires related object" } })).toBe("System template requires related object");
+    expect(safeErrorMessage({ message: "Not found" })).toBe("Not found");
+    expect(safeErrorMessage({ error: "Bad request" })).toBe("Bad request");
+  });
+  it("redacts emails, long text and unknown shapes", () => {
+    expect(safeErrorMessage({ message: "contact jean@fake.test invalid" })).toBe("[redacted]");
+    expect(safeErrorMessage({ message: "x".repeat(201) })).toBe("[redacted]");
+    expect(safeErrorMessage({ message: "bad <b>html</b>" })).toBe("[redacted]");
+    expect(safeErrorMessage(null)).toBe("[redacted]");
+    expect(safeErrorMessage({ raw_text_length: 3 })).toBe("[redacted]");
   });
 });
