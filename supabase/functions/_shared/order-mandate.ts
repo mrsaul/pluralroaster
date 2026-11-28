@@ -11,7 +11,7 @@ export async function resolveOrderMandateState(opts: {
   sellsyId: string | null;
   fetchLive: () => Promise<unknown[]>;
   timeoutMs: number;
-  companyId?: string;
+  companyId: string;
   now?: string;
 }): Promise<{ state: MandateState; reason: Reason; fresh: MandateRow | null }> {
   if (opts.exempt) return { state: "signed", reason: null, fresh: null };
@@ -28,9 +28,8 @@ export async function resolveOrderMandateState(opts: {
       timer = setTimeout(() => reject(new Error("mandate live check timed out")), opts.timeoutMs);
     });
     const mandates = await Promise.race([opts.fetchLive(), timeout]);
-    const companyId = opts.companyId ?? opts.stored?.company_id ?? "";
     const fresh = buildMandateRows(
-      [{ companyId, sellsyId: opts.sellsyId }],
+      [{ companyId: opts.companyId, sellsyId: opts.sellsyId }],
       mandates,
       opts.now ?? new Date().toISOString(),
     )[0];
@@ -48,7 +47,7 @@ export function mandateEmailParts(
 ): { adminLine: string | null; subjectSuffix: string; pushSuffix: string; clientLine: string | null } {
   const detail = mandateAlertDetail(state, reason ?? undefined);
   if (detail === null) return { adminLine: null, subjectSuffix: "", pushSuffix: "", clientLine: null };
-  const showClient = state === "missing" || state === "pending";
+  const showClient = state === "missing"; // pending clients already see the softer banner (ruling 2026-11-28)
   return {
     adminLine: `⚠ Mandat de prélèvement non signé — ${detail}`,
     subjectSuffix: " — ⚠ mandat non signé",

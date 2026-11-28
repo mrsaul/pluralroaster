@@ -174,7 +174,7 @@ New table `mandate_sync_runs` (or one row in an existing settings table):
     *(Builder's call.)*
 - **Push:** the body gets `⚠ Mandat non signé`.
 - **Client confirmation email:**
-  - For `missing` and `pending` only: `Rappel : votre mandat de prélèvement
+  - For `missing` only (pending clients already see the softer banner; ruling 2026-11-28): `Rappel : votre mandat de prélèvement
     SEPA n'est pas encore signé. Il est obligatoire pour régler vos factures.`
   - The lines are in French even though those emails are currently in English,
     because the owner wrote them in French. *(Builder's call.)*

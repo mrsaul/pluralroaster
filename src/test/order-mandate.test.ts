@@ -6,7 +6,7 @@ const stored: MandateRow = {
   company_id: "c1", state: "pending", reason: null, sellsy_status: "soumis",
   sellsy_mandate_id: "9", checked_at: "2026-11-01T00:00:00Z",
 };
-const base = { stored, exempt: false, sellsyId: "208", timeoutMs: 50 };
+const base = { stored, exempt: false, sellsyId: "208", timeoutMs: 50, companyId: "c1" };
 
 describe("resolveOrderMandateState", () => {
   it("returns stored state within 200ms when fetchLive never resolves", async () => {
@@ -50,17 +50,17 @@ describe("mandateEmailParts", () => {
   it("signed is all empty", () => {
     expect(mandateEmailParts("signed", null)).toEqual({ adminLine: null, subjectSuffix: "", pushSuffix: "", clientLine: null });
   });
-  it("pending copy", () => {
+  it("pending copy (no client reminder)", () => {
     const p = mandateEmailParts("pending", null);
     expect(p.adminLine).toBe("⚠ Mandat de prélèvement non signé — en attente de confirmation");
-    expect(p.clientLine).toBe("Rappel : votre mandat de prélèvement SEPA n'est pas encore signé. Il est obligatoire pour régler vos factures.");
+    expect(p.clientLine).toBeNull();
     expect(p.subjectSuffix).toBe(" — ⚠ mandat non signé");
     expect(p.pushSuffix).toBe(" · ⚠ Mandat non signé");
   });
   it("missing has clientLine", () => {
     const p = mandateEmailParts("missing", null);
     expect(p.adminLine).toBe("⚠ Mandat de prélèvement non signé — aucun mandat");
-    expect(p.clientLine).not.toBeNull();
+    expect(p.clientLine).toBe("Rappel : votre mandat de prélèvement SEPA n'est pas encore signé. Il est obligatoire pour régler vos factures.");
   });
   it("unknown has no clientLine", () => {
     const a = mandateEmailParts("unknown", "unlinked");
