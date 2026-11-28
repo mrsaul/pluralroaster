@@ -269,3 +269,19 @@ Each production step needs the owner's OK.
 - Component placement and styling, following the existing PluralPro design
   system.
 - Copy tweaks that keep the meaning above.
+
+## Probe findings (2026-11-28, production, read-only)
+
+- **Scope:** `payments.read` works. `GET /v2/mandates` returns 200.
+- **Count:** 29 mandates in all. Pagination is `{limit, offset, count, total}` with `?limit=100&offset=`.
+- **Mandate fields:** `id`, `identifier`, `reference`, `status`, `is_default`, `next_possible_charge_date`, `bank_account_last_2_digits`, `related`.
+  - `related` is an array of `{id, name, type}`. On every mandate it holds one item with `type: "company"`, and `id` is the Sellsy company id, so it matches `companies.sellsy_id`.
+- **Status values seen:** `active` (23) and `pending_submission` (6). Other codes, such as `submitted`, `pending_customer_approval`, `failed`, `cancelled` and `expired`, follow GoCardless naming and are already in the map. Anything else maps to `unknown`.
+- **Search filter:** `POST /v2/mandates/search` with `{"filters":{"related_objects":[{"type":"company","id":<sellsy id>}]}}` works; tested on a known company, count 1. `filters.company_id` is silently ignored and returns everything, so never use it.
+- **Main contact:** Sellsy companies have `main_contact_id`, as well as `invoicing_contact_id` and `dunning_contact_id`. We use `main_contact_id`, following the owner's decision. Contacts are read with `GET /v2/contacts/{id}`.
+- **Signing email, two steps:**
+  1. `POST /v2/email/system-templates/gocardless_mandate_request` with `{"related":[{"type":"company","id":N}],"contact":{"id":C,"type":"contact"}}` returns the rendered `{subject, content}` and sends nothing. Without `contact` it returns 400.
+  2. `POST /v2/email/send` with `{subject, content, to:[…], related:[…]}` sends it.
+  - The send step is documented as "available upon request only" and returns 403 when no email account is connected. **It is not tested yet**, because SAUL TEST (208) has no main contact in Sellsy.
+  - So the link request always tries render and then send. Any non-2xx at either step falls back to the owner email.
+- **No mandate-creation endpoint exists.** The GoCardless invitation email carries the signing link itself, so the "create a request first" path is not needed.
