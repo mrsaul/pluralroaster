@@ -2,7 +2,90 @@
 // Mode `probe` (read-only): reports shape of Sellsy's mandate API. Returns only
 // status codes, key names, counts and status-like values. Never personal data.
 import { corsHeaders, errorResponse, getSellsyToken, requireAdmin, sellsyFetch, SellsyTimeoutError } from "../_shared/sellsy-client.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
+import { buildMandateRows, fetchAllMandates, fetchCompanyMandates, type CompanyLink } from "../_shared/sellsy-mandates.ts";
 import { describeRelated, describeShape, linkHosts } from "../_shared/sellsy-probe.ts";
+
+const CHECK_TIMEOUT_MS = 10000;
+const UPSERT_CHUNK = 500;
+
+function serviceClient() {
+  const url = Deno.env.get("SUPABASE_URL");
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key) throw new Error("Supabase service env is not configured");
+  return createClient(url, key);
+}
+
+// deno-lint-ignore no-explicit-any
+type Db = any;
+
+async function loadCompanies(db: Db, onlyId?: string): Promise<CompanyLink[]> {
+  const out: CompanyLink[] = [];
+  for (let from = 0; ; from += 1000) {
+    let q = db.from("companies").select("id, sellsy_id").or("archived.is.null,archived.eq.false");
+    if (onlyId) q = q.eq("id", onlyId);
+    const { data, error } = await q.order("id").range(from, from + 999);
+    if (error) throw new Error(`Companies load failed: ${error.message}`);
+    for (const c of data ?? []) out.push({ companyId: String(c.id), sellsyId: c.sellsy_id ? String(c.sellsy_id) : null });
+    if (!data || data.length < 1000) break;
+  }
+  return out;
+}
+
+async function runSync(db: Db) {
+  const { data: run, error: runErr } = await db.from("mandate_sync_runs").insert({}).select("id").single();
+  if (runErr) throw new Error(`Sync run insert failed: ${runErr.message}`);
+  try {
+    const token = await getSellsyToken();
+    const mandates = await fetchAllMandates(token);
+    const companies = await loadCompanies(db);
+    const now = new Date().toISOString();
+    // No link_requested_at / last_error keys: upsert leaves them untouched.
+    const rows = buildMandateRows(companies, mandates, now).map((r) => ({ ...r, updated_at: now }));
+    for (let i = 0; i < rows.length; i += UPSERT_CHUNK) {
+      const { error } = await db.from("company_mandates").upsert(rows.slice(i, i + UPSERT_CHUNK), { onConflict: "company_id" });
+      if (error) throw new Error(`Upsert failed: ${error.message}`);
+    }
+    await db.from("mandate_sync_runs").update({ finished_at: new Date().toISOString(), ok: true, companies_checked: rows.length }).eq("id", run.id);
+    return { ok: true, companies_checked: rows.length };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "unknown error";
+    await db.from("mandate_sync_runs").update({ finished_at: new Date().toISOString(), ok: false, error: message }).eq("id", run.id);
+    return { ok: false, error: message };
+  }
+}
+
+async function runCheck(db: Db, companyId: string) {
+  const [company] = await loadCompanies(db, companyId);
+  if (!company) return { status: 404, body: { error: "Company not found" } };
+  try {
+    let mandates: unknown[] = [];
+    if (company.sellsyId) {
+      const token = await getSellsyToken(CHECK_TIMEOUT_MS);
+      mandates = await fetchCompanyMandates(token, company.sellsyId, CHECK_TIMEOUT_MS);
+    }
+    const now = new Date().toISOString();
+    const [row] = buildMandateRows([company], mandates, now);
+    const { data, error } = await db
+      .from("company_mandates")
+      .upsert({ ...row, updated_at: now, last_error: null }, { onConflict: "company_id" })
+      .select()
+      .single();
+    if (error) throw new Error(`Upsert failed: ${error.message}`);
+    return { status: 200, body: data };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "unknown error";
+    await db.from("company_mandates").update({ last_error: message, updated_at: new Date().toISOString() }).eq("company_id", companyId);
+    return { status: 502, body: { error: message } };
+  }
+}
+
+async function isCronCall(req: Request, db: Db): Promise<boolean> {
+  const secret = req.headers.get("x-mandate-cron-secret");
+  if (!secret) return false;
+  const { data, error } = await db.rpc("mandate_cron_secret_ok", { p_secret: secret });
+  return !error && data === true;
+}
 
 const SAUL_TEST_SELLSY_ID = 208;
 const PROBE_TIMEOUT_MS = 15000;
@@ -138,9 +221,21 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
+    const body: { mode?: string; company_id?: string } = (await req.json().catch(() => ({}))) ?? {};
+
+    if (body.mode === "sync") {
+      const db = serviceClient();
+      if (!(await isCronCall(req, db))) await requireAdmin(req);
+      return jsonResponse(await runSync(db));
+    }
+
     await requireAdmin(req);
 
-    const body: { mode?: string } = (await req.json().catch(() => ({}))) ?? {};
+    if (body.mode === "check") {
+      if (typeof body.company_id !== "string" || !body.company_id) return errorResponse(400, "company_id required");
+      const result = await runCheck(serviceClient(), body.company_id);
+      return jsonResponse(result.body, result.status);
+    }
 
     if (body.mode !== "probe") return errorResponse(400, "Unknown mode");
 

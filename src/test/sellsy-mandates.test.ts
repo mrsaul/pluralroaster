@@ -1,0 +1,90 @@
+import { describe, it, expect, vi } from "vitest";
+import {
+  buildMandateRows,
+  extractMandateCompanyId,
+  extractMandateStatus,
+  fetchAllMandates,
+  fetchCompanyMandates,
+} from "../../supabase/functions/_shared/sellsy-mandates";
+
+const m = (id: number, status: unknown, companyId: number | string = 100) => ({
+  id,
+  status,
+  related: [{ id: companyId, name: "x", type: "company" }],
+});
+const NOW = "2026-11-28T10:07:00.000Z";
+
+describe("extractors", () => {
+  it("reads company id as string from related", () => {
+    expect(extractMandateCompanyId(m(1, "active", 208))).toBe("208");
+    expect(extractMandateCompanyId({ related: [{ type: "contact", id: 5 }, { type: "company", id: "77" }] })).toBe("77");
+    expect(extractMandateCompanyId({ related: [] })).toBeNull();
+    expect(extractMandateCompanyId(null)).toBeNull();
+  });
+  it("reads status only when string", () => {
+    expect(extractMandateStatus({ status: "active" })).toBe("active");
+    expect(extractMandateStatus({ status: 3 })).toBeNull();
+  });
+});
+
+describe("buildMandateRows", () => {
+  const companies = [
+    { companyId: "A", sellsyId: "100" },
+    { companyId: "B", sellsyId: "200" },
+    { companyId: "C", sellsyId: null },
+  ];
+  it("builds signed / missing / unlinked rows", () => {
+    const rows = buildMandateRows(companies, [m(1, "Échec"), m(2, "Actif")], NOW);
+    expect(rows).toEqual([
+      { company_id: "A", state: "signed", reason: null, sellsy_status: "Actif", sellsy_mandate_id: "2", checked_at: NOW },
+      { company_id: "B", state: "missing", reason: null, sellsy_status: null, sellsy_mandate_id: null, checked_at: NOW },
+      { company_id: "C", state: "unknown", reason: "unlinked", sellsy_status: null, sellsy_mandate_id: null, checked_at: NOW },
+    ]);
+  });
+  it("unrecognised status gives unknown, reason null", () => {
+    const rows = buildMandateRows([companies[0]], [m(1, "weird_code")], NOW);
+    expect(rows[0].state).toBe("unknown");
+    expect(rows[0].reason).toBeNull();
+    expect(rows[0].sellsy_status).toBe("weird_code");
+  });
+});
+
+describe("fetchAllMandates", () => {
+  it("rejects on 206 with status only", async () => {
+    const fetcher = vi.fn().mockResolvedValue({ status: 206, ok: true, json: { data: [m(1, "active")] } });
+    await expect(fetchAllMandates("t", fetcher)).rejects.toThrow("206");
+  });
+  it("rejects on 404", async () => {
+    const fetcher = vi.fn().mockResolvedValue({ status: 404, ok: false, json: {} });
+    await expect(fetchAllMandates("t", fetcher)).rejects.toThrow("404");
+  });
+  it("pages until fewer than 100", async () => {
+    const page1 = Array.from({ length: 100 }, (_, i) => m(i, "active"));
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce({ status: 200, ok: true, json: { data: page1, pagination: { total: 129 } } })
+      .mockResolvedValueOnce({ status: 200, ok: true, json: { data: [m(500, "active")], pagination: { total: 129 } } });
+    const all = await fetchAllMandates("t", fetcher);
+    expect(all).toHaveLength(101);
+    expect(fetcher.mock.calls[0][0]).toBe("/v2/mandates?limit=100&offset=0");
+    expect(fetcher.mock.calls[1][0]).toBe("/v2/mandates?limit=100&offset=100");
+  });
+});
+
+describe("fetchCompanyMandates", () => {
+  it("posts related_objects filter, never company_id", async () => {
+    const fetcher = vi.fn().mockResolvedValue({ status: 200, ok: true, json: { data: [m(1, "active")] } });
+    const out = await fetchCompanyMandates("t", "208", 3000, fetcher);
+    expect(out).toHaveLength(1);
+    const [path, token, init] = fetcher.mock.calls[0];
+    expect(path).toBe("/v2/mandates/search?limit=100");
+    expect(token).toBe("t");
+    expect(init.method).toBe("POST");
+    expect(init.timeoutMs).toBe(3000);
+    expect(JSON.parse(init.body)).toEqual({ filters: { related_objects: [{ type: "company", id: 208 }] } });
+  });
+  it("throws on non-200", async () => {
+    const fetcher = vi.fn().mockResolvedValue({ status: 500, ok: false, json: {} });
+    await expect(fetchCompanyMandates("t", "208", 3000, fetcher)).rejects.toThrow("500");
+  });
+});

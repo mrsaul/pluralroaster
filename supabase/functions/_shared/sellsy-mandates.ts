@@ -1,0 +1,114 @@
+// Sellsy SEPA mandate sync logic. Pure helpers plus fetchers that take an injectable fetcher
+// (default: sellsyFetch, loaded lazily so tests never import the Deno-only client).
+import { bestMandateState, normalizeSellsyStatus, type MandateState } from "./mandate-state.ts";
+
+export type CompanyLink = { companyId: string; sellsyId: string | null };
+export type MandateRow = {
+  company_id: string;
+  state: MandateState;
+  reason: "unlinked" | "unchecked" | null;
+  sellsy_status: string | null;
+  sellsy_mandate_id: string | null;
+  checked_at: string;
+};
+export type SellsyFetcher = (
+  path: string,
+  token: string,
+  init?: RequestInit & { timeoutMs?: number },
+) => Promise<{ status: number; ok: boolean; json: unknown }>;
+
+const PAGE_SIZE = 100;
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+
+export function extractMandateCompanyId(m: unknown): string | null {
+  if (!isRecord(m) || !Array.isArray(m.related)) return null;
+  for (const item of m.related) {
+    if (isRecord(item) && item.type === "company" && (typeof item.id === "number" || typeof item.id === "string")) {
+      return String(item.id);
+    }
+  }
+  return null;
+}
+
+export function extractMandateStatus(m: unknown): string | null {
+  return isRecord(m) && typeof m.status === "string" ? m.status : null;
+}
+
+function mandateId(m: unknown): string | null {
+  return isRecord(m) && (typeof m.id === "number" || typeof m.id === "string") ? String(m.id) : null;
+}
+
+export function buildMandateRows(companies: CompanyLink[], mandates: unknown[], now: string): MandateRow[] {
+  const bySellsy = new Map<string, unknown[]>();
+  for (const m of mandates) {
+    const cid = extractMandateCompanyId(m);
+    if (cid === null) continue;
+    const list = bySellsy.get(cid) ?? [];
+    list.push(m);
+    bySellsy.set(cid, list);
+  }
+  return companies.map((c): MandateRow => {
+    if (!c.sellsyId) {
+      return { company_id: c.companyId, state: "unknown", reason: "unlinked", sellsy_status: null, sellsy_mandate_id: null, checked_at: now };
+    }
+    const list = bySellsy.get(c.sellsyId) ?? [];
+    if (list.length === 0) {
+      return { company_id: c.companyId, state: "missing", reason: null, sellsy_status: null, sellsy_mandate_id: null, checked_at: now };
+    }
+    const states = list.map((m) => normalizeSellsyStatus(extractMandateStatus(m)));
+    const best = bestMandateState(states);
+    const winner = list[states.indexOf(best)];
+    return {
+      company_id: c.companyId,
+      state: best,
+      reason: null,
+      sellsy_status: extractMandateStatus(winner),
+      sellsy_mandate_id: mandateId(winner),
+      checked_at: now,
+    };
+  });
+}
+
+async function defaultFetcher(): Promise<SellsyFetcher> {
+  return (await import("./sellsy-client.ts")).sellsyFetch;
+}
+
+function dataOf(json: unknown): unknown[] {
+  return isRecord(json) && Array.isArray(json.data) ? json.data : [];
+}
+
+export async function fetchCompanyMandates(
+  token: string,
+  sellsyCompanyId: string,
+  timeoutMs: number,
+  fetcher?: SellsyFetcher,
+): Promise<unknown[]> {
+  const f = fetcher ?? await defaultFetcher();
+  const res = await f("/v2/mandates/search?limit=100", token, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filters: { related_objects: [{ type: "company", id: Number(sellsyCompanyId) }] } }),
+    timeoutMs,
+  });
+  if (res.status !== 200) throw new Error(`Sellsy mandate search failed [${res.status}]`);
+  return dataOf(res.json);
+}
+
+export async function fetchAllMandates(token: string, fetcher?: SellsyFetcher): Promise<unknown[]> {
+  const f = fetcher ?? await defaultFetcher();
+  const all: unknown[] = [];
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const res = await f(`/v2/mandates?limit=${PAGE_SIZE}&offset=${offset}`, token);
+    if (res.status !== 200) throw new Error(`Sellsy mandate list failed [${res.status}]`);
+    const data = dataOf(res.json);
+    all.push(...data);
+    const total = isRecord(res.json) && isRecord(res.json.pagination) && typeof res.json.pagination.total === "number"
+      ? res.json.pagination.total
+      : null;
+    if (data.length < PAGE_SIZE || (total !== null && offset + data.length >= total)) break;
+  }
+  return all;
+}
