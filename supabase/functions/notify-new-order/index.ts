@@ -12,6 +12,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import webpush from "npm:web-push@3.6.7";
 import { computeOrderVat, isServiceItem, lineNetHT, type VatItem } from "../_shared/order-vat.ts";
+import { mandateEmailParts, resolveOrderMandateState } from "../_shared/order-mandate.ts";
+import type { MandateRow } from "../_shared/sellsy-mandates.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -180,12 +182,56 @@ Deno.serve(async (req: Request) => {
 
     const ref = orderId.slice(0, 8).toUpperCase();
 
+    // ── SEPA mandate alert (never blocks or breaks the order emails) ───────
+    let mandateParts: ReturnType<typeof mandateEmailParts> = {
+      adminLine: null,
+      subjectSuffix: "",
+      pushSuffix: "",
+      clientLine: null,
+    };
+    if (companyId) {
+      try {
+        const [{ data: linkRaw }, { data: storedRaw }] = await Promise.all([
+          db.from("companies").select("sellsy_id,mandate_exempt").eq("id", companyId).maybeSingle(),
+          db.from("company_mandates").select("*").eq("company_id", companyId).maybeSingle(),
+        ]);
+        const link = linkRaw as { sellsy_id: string | null; mandate_exempt: boolean | null } | null;
+        const sellsyId = link?.sellsy_id ?? null;
+        const resolved = await resolveOrderMandateState({
+          stored: (storedRaw as MandateRow | null) ?? null,
+          exempt: link?.mandate_exempt === true,
+          sellsyId,
+          companyId,
+          timeoutMs: 3000,
+          fetchLive: async () => {
+            const { getSellsyToken } = await import("../_shared/sellsy-client.ts");
+            const { fetchCompanyMandates } = await import("../_shared/sellsy-mandates.ts");
+            const token = await getSellsyToken(3000);
+            return fetchCompanyMandates(token, sellsyId!, 3000);
+          },
+        });
+        if (resolved.fresh) {
+          const { error: upsertErr } = await db
+            .from("company_mandates")
+            .upsert({ ...resolved.fresh, updated_at: new Date().toISOString() }, { onConflict: "company_id" });
+          if (upsertErr) console.warn("[notify-new-order] mandate upsert failed:", upsertErr.message);
+        }
+        mandateParts = mandateEmailParts(resolved.state, resolved.reason);
+      } catch (mandateErr) {
+        console.warn(
+          "[notify-new-order] mandate check failed:",
+          mandateErr instanceof Error ? mandateErr.message : String(mandateErr),
+        );
+      }
+    }
+
     // ── Admin notification email ───────────────────────────────────────────
 
     const adminHtml = `
       <div style="font-family:sans-serif;max-width:600px;margin:0 auto;color:#1a1a1a">
         <h2 style="margin:0 0 4px">New order received 🎉</h2>
         <p style="color:#666;margin:0 0 24px">Order #${ref} from <strong>${clientName}</strong></p>
+        ${mandateParts.adminLine ? `<p style="color:#b42318;font-weight:600;margin:0 0 16px">${mandateParts.adminLine}</p>` : ""}
 
         ${orderTable(items, discountPercent)}
 
@@ -198,7 +244,7 @@ Deno.serve(async (req: Request) => {
         ${clientEmail ? `<p style="font-size:14px;color:#444"><strong>Client email:</strong> ${clientEmail}</p>` : ""}
       </div>`;
 
-    await sendEmail(resendKey, adminEmail, fromEmail, `New order #${ref} — ${clientName}`, adminHtml);
+    await sendEmail(resendKey, adminEmail, fromEmail, `New order #${ref} — ${clientName}${mandateParts.subjectSuffix}`, adminHtml);
 
     // ── Client confirmation email ──────────────────────────────────────────
 
@@ -216,6 +262,7 @@ Deno.serve(async (req: Request) => {
           <hr style="border:none;border-top:1px solid #eee;margin:20px 0">
           <p style="font-size:14px;color:#444"><strong>Delivery date:</strong> ${deliveryDate}</p>
           ${notes ? `<p style="font-size:14px;color:#444"><strong>Your notes:</strong> ${notes}</p>` : ""}
+          ${mandateParts.clientLine ? `<p style="font-size:14px;color:#b42318;margin-top:20px">${mandateParts.clientLine}</p>` : ""}
           <p style="font-size:14px;color:#666;margin-top:20px">
             Our team will process your order shortly. You will hear from us if anything changes.
           </p>
@@ -245,7 +292,7 @@ Deno.serve(async (req: Request) => {
 
       const pushPayload = JSON.stringify({
         title: `New order — ${clientName}`,
-        body: `${totalKg.toFixed(1)} kg · €${totalPrice.toFixed(0)} · Livraison ${deliveryDate}`,
+        body: `${totalKg.toFixed(1)} kg · €${totalPrice.toFixed(0)} · Livraison ${deliveryDate}${mandateParts.pushSuffix}`,
         icon: "/favicon.png",
         badge: "/favicon.png",
         tag: `order-${orderId.slice(0, 8)}`,
