@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useCallback } from "react";
+import { MandateBanner } from "@/components/MandateBanner";
 import { useT } from "@/i18n";
 import { CartBar } from "@/components/CartBar";
 import { ProductDetailSheet } from "@/components/ProductDetailSheet";
@@ -494,6 +495,8 @@ export default function CatalogPage({
 
       {/* ── Main content ── */}
       <main className="max-w-lg mx-auto px-4 pt-4 pb-48">
+
+        <div className="mb-4 empty:hidden"><MandateBanner /></div>
 
         {/* ── HOME DASHBOARD ── */}
         {mode === "home" && (

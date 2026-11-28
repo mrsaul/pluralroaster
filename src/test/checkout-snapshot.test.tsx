@@ -5,6 +5,7 @@ import { computeOrderBreakdown, cartToCoffeeLines } from "@/lib/pricing";
 import type { CartItem, Product } from "@/lib/store";
 import { flatRules } from "@/lib/tierRules";
 
+vi.mock("@/services/mandate", () => ({ getMyMandate: vi.fn().mockResolvedValue(null), requestMandateLink: vi.fn() }));
 vi.mock("@/components/DeliveryDatePicker", () => ({
   DeliveryDatePicker: ({ selected }: { selected: string | null }) => (
     <p data-testid="picked-date">{selected ?? "none"}</p>

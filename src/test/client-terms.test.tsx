@@ -6,6 +6,7 @@ import type { CartItem, Product } from "@/lib/store";
 import type { TierRules } from "@/lib/tierRules";
 import { kgByTheKg, clientTermsAndNudge } from "@/lib/pricing";
 
+vi.mock("@/services/mandate", () => ({ getMyMandate: vi.fn().mockResolvedValue(null), requestMandateLink: vi.fn() }));
 vi.mock("@/components/DeliveryDatePicker", () => ({
   DeliveryDatePicker: () => <p>date</p>,
 }));

@@ -1,4 +1,5 @@
 import { useState, useCallback } from "react";
+import { MandateBanner } from "@/components/MandateBanner";
 import { motion } from "framer-motion";
 import { ArrowLeft, CheckCircle2, AlertCircle, Package, RotateCcw, Share2, FileText, Copy, Check } from "lucide-react";
 import { DeliveryDatePicker } from "@/components/DeliveryDatePicker";
@@ -337,6 +338,8 @@ export default function CheckoutPage({
       </header>
 
       <main className="max-w-lg mx-auto px-4 py-6 space-y-6 pb-[calc(148px+env(safe-area-inset-bottom))]">
+
+        <MandateBanner />
 
         {/* ── Re-order banner ── */}
         {reorderedFromRef && (
