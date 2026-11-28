@@ -49,6 +49,14 @@ describe("buildMandateRows", () => {
   });
 });
 
+describe("buildMandateRows mixed", () => {
+  it("failed + unrecognised code gives unknown, not missing", () => {
+    const rows = buildMandateRows([{ companyId: "A", sellsyId: "100" }], [m(1, "failed"), m(2, "weird_code")], NOW);
+    expect(rows[0].state).toBe("unknown");
+    expect(rows[0].sellsy_status).toBe("weird_code");
+  });
+});
+
 describe("fetchAllMandates", () => {
   it("rejects on 206 with status only", async () => {
     const fetcher = vi.fn().mockResolvedValue({ status: 206, ok: true, json: { data: [m(1, "active")] } });

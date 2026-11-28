@@ -41,7 +41,8 @@ describe("normalizeSellsyStatus", () => {
 describe("bestMandateState", () => {
   it("picks signed > pending > missing > unknown", () => {
     expect(bestMandateState(["missing", "signed", "pending"])).toBe("signed");
-    expect(bestMandateState(["unknown", "missing"])).toBe("missing");
+    expect(bestMandateState(["missing", "unknown"])).toBe("unknown");
+    expect(bestMandateState(["unknown", "pending"])).toBe("pending");
     expect(bestMandateState(["unknown", "pending", "missing"])).toBe("pending");
   });
   it("empty gives missing", () => {

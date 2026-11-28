@@ -39,7 +39,7 @@ export function normalizeSellsyStatus(raw: string | null | undefined): MandateSt
   return Object.prototype.hasOwnProperty.call(STATUS_MAP, key) ? STATUS_MAP[key] : "unknown";
 }
 
-const RANK: Record<MandateState, number> = { signed: 3, pending: 2, missing: 1, unknown: 0 };
+const RANK: Record<MandateState, number> = { signed: 3, pending: 2, unknown: 1, missing: 0 };
 
 export function bestMandateState(states: MandateState[]): MandateState {
   if (states.length === 0) return "missing";

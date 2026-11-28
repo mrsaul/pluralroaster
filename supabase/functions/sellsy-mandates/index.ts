@@ -7,7 +7,6 @@ import { buildMandateRows, fetchAllMandates, fetchCompanyMandates, type CompanyL
 import { describeRelated, describeShape, linkHosts } from "../_shared/sellsy-probe.ts";
 
 const CHECK_TIMEOUT_MS = 10000;
-const UPSERT_CHUNK = 500;
 
 function serviceClient() {
   const url = Deno.env.get("SUPABASE_URL");
@@ -42,10 +41,9 @@ async function runSync(db: Db) {
     const now = new Date().toISOString();
     // No link_requested_at / last_error keys: upsert leaves them untouched.
     const rows = buildMandateRows(companies, mandates, now).map((r) => ({ ...r, updated_at: now }));
-    for (let i = 0; i < rows.length; i += UPSERT_CHUNK) {
-      const { error } = await db.from("company_mandates").upsert(rows.slice(i, i + UPSERT_CHUNK), { onConflict: "company_id" });
-      if (error) throw new Error(`Upsert failed: ${error.message}`);
-    }
+    // Single request = single statement = atomic: all rows or none.
+    const { error } = await db.from("company_mandates").upsert(rows, { onConflict: "company_id" });
+    if (error) throw new Error(`Upsert failed: ${error.message}`);
     await db.from("mandate_sync_runs").update({ finished_at: new Date().toISOString(), ok: true, companies_checked: rows.length }).eq("id", run.id);
     return { ok: true, companies_checked: rows.length };
   } catch (err) {
