@@ -20,6 +20,10 @@ import { describeRules, tierRulesFromRow } from "@/lib/tierRules";
 import { format, parseISO } from "date-fns";
 import { ORDER_STATUS_LABEL, normalizeOrderStatus } from "@/lib/orderStatuses";
 import { fr } from "date-fns/locale";
+import { MandateBadge } from "@/components/MandateBadge";
+import { formatCheckedAgo } from "@/lib/mandateAdmin";
+import { checkMandateNow, setMandateExempt } from "@/services/mandate";
+import type { MandateState } from "../../supabase/functions/_shared/mandate-state";
 
 export type AppClient = {
   id: string;
@@ -45,6 +49,13 @@ export type AppClient = {
   last_synced_at: string | null;
   created_at: string;
   updated_at: string;
+  /** From company_mandates (admin SELECT) and companies.mandate_exempt. */
+  mandate_state?: MandateState | null;
+  mandate_reason?: "unlinked" | "unchecked" | null;
+  mandate_exempt?: boolean;
+  mandate_checked_at?: string | null;
+  mandate_sellsy_status?: string | null;
+  mandate_last_error?: string | null;
 };
 
 type PricingTierOption = {
@@ -229,6 +240,94 @@ export function AdminClientDetail({ client, open, onOpenChange, onSaved }: Props
         setLoadingOrders(false);
       });
   }, [open, client?.id]);
+
+  // ── SEPA mandate (admin) ──
+  type MandateView = {
+    state: MandateState | null;
+    reason: "unlinked" | "unchecked" | null;
+    exempt: boolean;
+    checkedAt: string | null;
+    sellsyStatus: string | null;
+  };
+  const mandateFromClient = (c: AppClient | null): MandateView => ({
+    state: c?.mandate_state ?? null,
+    reason: c?.mandate_reason ?? null,
+    exempt: c?.mandate_exempt === true,
+    checkedAt: c?.mandate_checked_at ?? null,
+    sellsyStatus: c?.mandate_sellsy_status ?? null,
+  });
+  const [mandate, setMandate] = useState<MandateView>(() => mandateFromClient(client));
+  const [checkingMandate, setCheckingMandate] = useState(false);
+  const [lastSyncFailed, setLastSyncFailed] = useState(false);
+
+  useEffect(() => {
+    setMandate(mandateFromClient(client));
+  }, [client?.id, client?.mandate_state, client?.mandate_exempt, client?.mandate_checked_at]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    supabase
+      .from("mandate_sync_runs")
+      .select("ok")
+      .order("started_at", { ascending: false })
+      .limit(1)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!cancelled) setLastSyncFailed(data?.ok === false);
+      });
+    return () => { cancelled = true; };
+  }, [open]);
+
+  const handleCheckMandate = async () => {
+    if (!client) return;
+    setCheckingMandate(true);
+    try {
+      const row = await checkMandateNow(client.id);
+      if (row && typeof row === "object" && "state" in row) {
+        setMandate((m) => ({
+          ...m,
+          state: row.state ?? m.state,
+          reason: row.reason ?? null,
+          checkedAt: row.checked_at ?? new Date().toISOString(),
+          sellsyStatus: row.sellsy_status ?? null,
+        }));
+      } else {
+        const { data } = await supabase
+          .from("company_mandates")
+          .select("state, reason, checked_at, sellsy_status")
+          .eq("company_id", client.id)
+          .maybeSingle();
+        if (data) {
+          setMandate((m) => ({
+            ...m,
+            state: data.state as MandateState,
+            reason: (data.reason ?? null) as MandateView["reason"],
+            checkedAt: data.checked_at ?? null,
+            sellsyStatus: data.sellsy_status ?? null,
+          }));
+        }
+      }
+      onSaved();
+    } catch (err) {
+      toast({ title: "Vérification impossible", description: String(err), variant: "destructive" });
+    } finally {
+      setCheckingMandate(false);
+    }
+  };
+
+  const handleToggleExempt = async (next: boolean) => {
+    if (!client) return;
+    const previous = mandate.exempt;
+    setMandate((m) => ({ ...m, exempt: next }));
+    try {
+      await setMandateExempt(client.id, next);
+      onSaved();
+    } catch (err) {
+      setMandate((m) => ({ ...m, exempt: previous }));
+      toast({ title: "Échec de la mise à jour", description: String(err), variant: "destructive" });
+    }
+  };
 
   const isSellsyMode = dataMode === "sellsy";
 
@@ -537,6 +636,40 @@ export function AdminClientDetail({ client, open, onOpenChange, onSaved }: Props
               ) : (
                 <p className="text-sm text-muted-foreground">Aucun palier tarifaire. Créez-en dans la section Tarifs.</p>
               )}
+            </div>
+
+            {/* SEPA direct-debit mandate (Sellsy) */}
+            <div className="space-y-2 rounded-lg border border-border px-3 py-2.5" aria-label="Mandat SEPA">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-medium text-foreground">Mandat de prélèvement SEPA</p>
+                <div className="flex items-center gap-2">
+                  {mandate.exempt ? (
+                    <span className="text-xs text-muted-foreground">Dispensé</span>
+                  ) : mandate.state === "signed" ? (
+                    <span className="text-xs font-medium text-brand-green-600">Mandat signé</span>
+                  ) : (
+                    <MandateBadge state={mandate.state} reason={mandate.reason} exempt={mandate.exempt} />
+                  )}
+                </div>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {mandate.sellsyStatus ? <span className="font-mono">{mandate.sellsyStatus}</span> : null}
+                {mandate.sellsyStatus ? " · " : null}
+                {formatCheckedAgo(mandate.checkedAt, new Date())}
+              </p>
+              {lastSyncFailed && (
+                <p className="text-xs text-destructive">Dernière vérification échouée</p>
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <Button type="button" variant="outline" size="sm" disabled={checkingMandate} onClick={() => void handleCheckMandate()}>
+                  {checkingMandate ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
+                  Vérifier maintenant
+                </Button>
+                <div className="flex items-center gap-2">
+                  <label htmlFor="mandate-exempt" className="text-sm text-foreground cursor-pointer">Dispensé de mandat</label>
+                  <Switch id="mandate-exempt" checked={mandate.exempt} onCheckedChange={(v) => void handleToggleExempt(v)} />
+                </div>
+              </div>
             </div>
 
             {/* Free delivery — app-only setting, editable in both data modes */}

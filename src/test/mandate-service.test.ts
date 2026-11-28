@@ -4,6 +4,8 @@ const h = vi.hoisted(() => ({
   getUser: vi.fn(),
   invoke: vi.fn(),
   tables: {} as Record<string, { data: unknown; error: unknown }>,
+  eqCalls: [] as unknown[][],
+  updates: [] as { table: string; patch: unknown }[],
 }));
 
 vi.mock("@/integrations/supabase/client", () => ({
@@ -12,14 +14,22 @@ vi.mock("@/integrations/supabase/client", () => ({
     functions: { invoke: h.invoke },
     from: (table: string) => {
       const chain: Record<string, unknown> = {};
-      for (const m of ["select", "eq", "limit"]) chain[m] = () => chain;
+      for (const m of ["select", "limit"]) chain[m] = () => chain;
+      chain.eq = (...a: unknown[]) => {
+        h.eqCalls.push(a);
+        return Object.assign(Promise.resolve(h.tables[table]), chain);
+      };
+      chain.update = (patch: unknown) => {
+        h.updates.push({ table, patch });
+        return chain;
+      };
       chain.maybeSingle = () => Promise.resolve(h.tables[table]);
       return chain;
     },
   },
 }));
 
-import { getMyMandate, requestMandateLink } from "@/services/mandate";
+import { getMyMandate, requestMandateLink, checkMandateNow, setMandateExempt } from "@/services/mandate";
 
 const ok = (data: unknown) => ({ data, error: null });
 
@@ -81,5 +91,36 @@ describe("requestMandateLink", () => {
     h.invoke.mockResolvedValue({ data: { result: "owner_notified" }, error: null });
     expect(await requestMandateLink()).toEqual({ result: "owner_notified" });
     expect(h.invoke).toHaveBeenCalledWith("sellsy-mandates", { body: { mode: "request-link" } });
+  });
+});
+
+describe("checkMandateNow", () => {
+  beforeEach(() => vi.clearAllMocks());
+  it("invokes mode check with the company id and returns the row", async () => {
+    h.invoke.mockResolvedValue({ data: { state: "signed" }, error: null });
+    expect(await checkMandateNow("c9")).toEqual({ state: "signed" });
+    expect(h.invoke).toHaveBeenCalledWith("sellsy-mandates", { body: { mode: "check", company_id: "c9" } });
+  });
+  it("throws on error", async () => {
+    h.invoke.mockResolvedValue({ data: null, error: new Error("403") });
+    await expect(checkMandateNow("c9")).rejects.toThrow();
+  });
+});
+
+describe("setMandateExempt", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.eqCalls = [];
+    h.updates = [];
+  });
+  it("updates companies.mandate_exempt for the company", async () => {
+    h.tables = { companies: ok(null) };
+    await setMandateExempt("c9", true);
+    expect(h.updates).toEqual([{ table: "companies", patch: { mandate_exempt: true } }]);
+    expect(h.eqCalls).toEqual([["id", "c9"]]);
+  });
+  it("throws on error", async () => {
+    h.tables = { companies: { data: null, error: new Error("rls") } };
+    await expect(setMandateExempt("c9", false)).rejects.toThrow();
   });
 });

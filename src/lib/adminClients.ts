@@ -6,7 +6,9 @@ export const ADMIN_CLIENTS_SELECT = `
   client_data_mode, onboarding_status, sellsy_client_id,
   pricing_tier_id, pricing_tiers(name), free_delivery, last_synced_at, created_at, updated_at,
   contacts(user_id, last_name, first_name, email, phone, is_primary),
-  company_addresses(label, address_line1)
+  company_addresses(label, address_line1),
+  mandate_exempt,
+  company_mandates(state, reason, checked_at, sellsy_status, last_error)
 `;
 
 /** One `companies` row (ADMIN_CLIENTS_SELECT shape) → the admin client model. */
@@ -21,6 +23,8 @@ export function companyRowToAppClient(company: any): AppClient {
   const resolvedEmail = company.email ?? primaryContact?.email ?? null;
   const resolvedPhone = company.phone ?? primaryContact?.phone ?? null;
   const tierName: string | null = company.pricing_tier_id ? company.pricing_tiers?.name ?? null : null;
+
+  const embed = Array.isArray(company.company_mandates) ? company.company_mandates[0] : company.company_mandates;
 
   return {
     id: company.id,
@@ -46,5 +50,11 @@ export function companyRowToAppClient(company: any): AppClient {
     last_synced_at: company.last_synced_at ?? null,
     created_at: company.created_at,
     updated_at: company.updated_at,
+    mandate_state: embed?.state ?? "unknown",
+    mandate_reason: embed?.reason ?? null,
+    mandate_exempt: company.mandate_exempt === true,
+    mandate_checked_at: embed?.checked_at ?? null,
+    mandate_sellsy_status: embed?.sellsy_status ?? null,
+    mandate_last_error: embed?.last_error ?? null,
   };
 }

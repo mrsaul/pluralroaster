@@ -11,6 +11,9 @@ import {
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MandateBadge } from "@/components/MandateBadge";
+import { isMandateFlagged } from "@/lib/mandateAdmin";
+import { cn } from "@/lib/utils";
 import type { AppClient } from "./AdminClientDetail";
 
 interface AdminClientsSectionProps {
@@ -32,17 +35,19 @@ function resolveField(client: AppClient, field: "company_name" | "contact_name" 
 
 export function AdminClientsSection({ clients, loading, error, onSelectClient, onDeleteClient }: AdminClientsSectionProps) {
   const [query, setQuery] = useState("");
+  const [onlyUnsigned, setOnlyUnsigned] = useState(false);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return clients;
-    return clients.filter((c) => {
+    const base = onlyUnsigned ? clients.filter(isMandateFlagged) : clients;
+    if (!q) return base;
+    return base.filter((c) => {
       const name = resolveField(c, "company_name").toLowerCase();
       const contact = resolveField(c, "contact_name").toLowerCase();
       const email = resolveField(c, "email").toLowerCase();
       return name.includes(q) || contact.includes(q) || email.includes(q);
     });
-  }, [clients, query]);
+  }, [clients, query, onlyUnsigned]);
 
   return (
     <section className="mt-8">
@@ -50,9 +55,23 @@ export function AdminClientsSection({ clients, loading, error, onSelectClient, o
         <div className="flex items-center gap-2">
           <Users className="w-4 h-4 text-muted-foreground" />
           <h2 className="text-sm font-medium text-muted-foreground">
-            Clients ({query ? `${filtered.length} / ${clients.length}` : clients.length})
+            Clients ({query || onlyUnsigned ? `${filtered.length} / ${clients.length}` : clients.length})
           </h2>
         </div>
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+        <button
+          type="button"
+          aria-pressed={onlyUnsigned}
+          onClick={() => setOnlyUnsigned((v) => !v)}
+          className={cn(
+            "h-10 sm:h-8 rounded-full border px-3 text-xs font-medium transition-colors",
+            onlyUnsigned
+              ? "border-amber-500 bg-amber-100 text-amber-900"
+              : "border-border text-muted-foreground hover:text-foreground",
+          )}
+        >
+          Mandat non signé
+        </button>
         <div className="relative w-full sm:w-56">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground pointer-events-none" />
           <Input
@@ -70,6 +89,7 @@ export function AdminClientsSection({ clients, loading, error, onSelectClient, o
               <X className="w-4 h-4" />
             </button>
           )}
+        </div>
         </div>
       </div>
 
@@ -113,6 +133,7 @@ export function AdminClientsSection({ clients, loading, error, onSelectClient, o
                         {client.onboarding_status === "completed" ? "Actif" : "En attente"}
                       </Badge>
                       <span className="text-xs text-muted-foreground">{resolveField(client, "pricing_tier")}</span>
+                      <MandateBadge state={client.mandate_state} reason={client.mandate_reason} exempt={client.mandate_exempt} />
                     </div>
                   </div>
                   <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -190,6 +211,7 @@ export function AdminClientsSection({ clients, loading, error, onSelectClient, o
                       >
                         {client.onboarding_status === "completed" ? "Actif" : "En attente"}
                       </Badge>
+                      <MandateBadge state={client.mandate_state} reason={client.mandate_reason} exempt={client.mandate_exempt} className="ml-1" />
                     </TableCell>
                     <TableCell className="text-right">
                       {isCustom ? (

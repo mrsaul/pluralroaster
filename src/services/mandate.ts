@@ -63,3 +63,18 @@ export async function requestMandateLink(): Promise<RequestLinkResult> {
   if (!data || typeof data.result !== "string") throw new Error("invalid response");
   return data as RequestLinkResult;
 }
+
+/** Admin: re-check one company's mandate in Sellsy right now. Returns the refreshed row. */
+export async function checkMandateNow(companyId: string) {
+  const { data, error } = await supabase.functions.invoke("sellsy-mandates", {
+    body: { mode: "check", company_id: companyId },
+  });
+  if (error) throw error;
+  return data;
+}
+
+/** Admin: exempt (or un-exempt) a company from the mandate requirement. */
+export async function setMandateExempt(companyId: string, exempt: boolean): Promise<void> {
+  const { error } = await supabase.from("companies").update({ mandate_exempt: exempt }).eq("id", companyId);
+  if (error) throw error;
+}
