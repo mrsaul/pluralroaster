@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { describeShape } from "../../supabase/functions/_shared/sellsy-probe";
+import { describeShape, describeRelated, linkHosts } from "../../supabase/functions/_shared/sellsy-probe";
 
 const fixture = {
   data: [
@@ -55,5 +55,27 @@ describe("describeShape", () => {
     expect(JSON.stringify(out)).not.toContain("Paris");
     expect(JSON.stringify(out)).not.toContain("free text");
     expect(out.status_values).toEqual({ ok: 1, active: 1, SAS: 1 });
+  });
+});
+
+describe("linkHosts", () => {
+  it("returns hostnames only", () => {
+    const hosts = linkHosts('<a href="https://pay.gocardless.com/flow/RE123?token=SECRET">x</a> http://Sellsy.com/a/b secret text');
+    expect(hosts).toEqual(["pay.gocardless.com", "sellsy.com"]);
+    const out = JSON.stringify(hosts);
+    for (const s of ["RE123", "SECRET", "flow", "secret text", "https"]) expect(out).not.toContain(s);
+    expect(linkHosts("no links")).toEqual([]);
+  });
+});
+
+describe("describeRelated", () => {
+  it("reports shape without ids", () => {
+    const r = describeRelated({ data: [{ related: [{ type: "company", id: 4242 }, { type: "Bad Type!", id: 1 }] }, { related: [{ type: "contact", id: 7 }] }] });
+    expect(r.related_shape).toEqual({ kind: "array", item_keys: ["id", "type"], type_counts: { company: 1, contact: 1 } });
+    expect(JSON.stringify(r.related_shape)).not.toContain("4242");
+    expect(r.firstCompanyId).toBe(4242);
+  });
+  it("reports typeof for non-arrays", () => {
+    expect(describeRelated({ data: [{ related: { id: 1 } }] }).related_shape).toEqual({ kind: "object" });
   });
 });

@@ -2,10 +2,13 @@
 // Mode `probe` (read-only): reports shape of Sellsy's mandate API. Returns only
 // status codes, key names, counts and status-like values. Never personal data.
 import { corsHeaders, errorResponse, getSellsyToken, requireAdmin, sellsyFetch, SellsyTimeoutError } from "../_shared/sellsy-client.ts";
-import { describeShape } from "../_shared/sellsy-probe.ts";
+import { describeRelated, describeShape, linkHosts } from "../_shared/sellsy-probe.ts";
 
 const SAUL_TEST_SELLSY_ID = 208;
 const PROBE_TIMEOUT_MS = 15000;
+const OWNER_EMAIL = "saulsuazaarango@gmail.com";
+// Render-only endpoint (returns subject/content, sends nothing). Never call /v2/email/send.
+const RENDER_PATH = "/v2/email/system-templates/gocardless_mandate_request";
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -49,6 +52,60 @@ async function runProbe(token: string) {
   const contact = companyJson.main_contact ?? companyJson.mainContact ?? companyJson.contact ?? null;
   const contactFieldNames = isRecord(contact) ? Object.keys(contact).sort() : [];
 
+  // related shape + filter check (never returns the company id)
+  const rel = describeRelated(list.json);
+  let relatedFilterCheck: unknown = { skipped: "no company related item found" };
+  if (rel.firstCompanyId !== null) {
+    const r = await sellsyFetch("/v2/mandates/search?limit=100", token, {
+      ...opts,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filters: { related_objects: [{ type: "company", id: rel.firstCompanyId }] } }),
+    });
+    relatedFilterCheck = { status: r.status, count: describeShape(r.json).count };
+  }
+  const pag = isRecord(list.json) && isRecord(list.json.pagination) ? list.json.pagination : null;
+  const pagination = {
+    keys: pag ? Object.keys(pag).sort() : [],
+    total: pag && typeof pag.total === "number" ? pag.total : null,
+  };
+
+  // company 208 contact
+  const mainContactId = typeof companyJson.main_contact_id === "number" ? companyJson.main_contact_id : null;
+  let company208Contact: Record<string, unknown> = { has_main_contact: mainContactId !== null };
+  let mandateEmailRender: Record<string, unknown> = { skipped: "no main_contact_id" };
+  if (mainContactId !== null) {
+    const c = await sellsyFetch(`/v2/contacts/${mainContactId}`, token, opts);
+    const cj = isRecord(c.json) ? c.json : {};
+    company208Contact = {
+      has_main_contact: true,
+      status: c.status,
+      field_names: Object.keys(cj).sort(),
+      email_is_owner: cj.email === OWNER_EMAIL,
+    };
+    // render only: POST to the system-template endpoint does not send anything
+    const render = await sellsyFetch(RENDER_PATH, token, {
+      ...opts,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ related: [{ type: "company", id: SAUL_TEST_SELLSY_ID }], contact: { id: mainContactId, type: "contact" } }),
+    });
+    const rj = isRecord(render.json) ? render.json : {};
+    mandateEmailRender = {
+      status: render.status,
+      subject_length: typeof rj.subject === "string" ? rj.subject.length : null,
+      content_length: typeof rj.content === "string" ? rj.content.length : null,
+      content_link_hosts: typeof rj.content === "string" ? linkHosts(rj.content) : [],
+    };
+  }
+  const renderNoContact = await sellsyFetch(RENDER_PATH, token, {
+    ...opts,
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ related: [{ type: "company", id: SAUL_TEST_SELLSY_ID }] }),
+  });
+  mandateEmailRender = { ...mandateEmailRender, without_contact: { status: renderNoContact.status } };
+
   const emailA = await sellsyFetch("/v2/email/templates?limit=1", token, opts);
   const emailB = await sellsyFetch("/v2/email-templates?limit=1", token, opts);
 
@@ -65,6 +122,11 @@ async function runProbe(token: string) {
       field_names: contactFieldNames,
       company_field_names: Object.keys(companyJson).sort(),
     },
+    related_shape: rel.related_shape,
+    related_filter_check: relatedFilterCheck,
+    pagination,
+    company_208_contact: company208Contact,
+    mandate_email_render: mandateEmailRender,
     email_capability: {
       "GET /v2/email/templates": emailA.status,
       "GET /v2/email-templates": emailB.status,

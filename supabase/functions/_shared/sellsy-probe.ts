@@ -63,3 +63,50 @@ export function describeShape(json: unknown): Shape {
     count: items.length,
   };
 }
+
+/** Unique, sorted hostnames of http(s) URLs in a text. Never returns paths, queries or text. */
+export function linkHosts(content: string): string[] {
+  const hosts = new Set<string>();
+  for (const m of String(content ?? "").matchAll(/https?:\/\/[^\s"'<>)\]]+/gi)) {
+    try {
+      hosts.add(new URL(m[0]).hostname.toLowerCase());
+    } catch { /* ignore malformed */ }
+  }
+  return [...hosts].sort();
+}
+
+const TYPE_VALUE = /^[a-z_]{1,30}$/;
+
+/**
+ * Shape of the `related` field over mandate items. `firstCompanyId` is for internal
+ * use only (to build a follow-up filter) and must never be returned to callers.
+ */
+export function describeRelated(json: unknown): {
+  related_shape: { kind: string; item_keys?: string[]; type_counts?: Record<string, number> };
+  firstCompanyId: number | null;
+} {
+  const items = extractItems(json);
+  const keys = new Set<string>();
+  const types: Record<string, number> = {};
+  let firstCompanyId: number | null = null;
+  let kind: string | null = null;
+  for (const item of items) {
+    if (!isRecord(item) || !("related" in item)) continue;
+    const rel = item.related;
+    if (!Array.isArray(rel)) {
+      kind = kind ?? (rel === null ? "null" : typeof rel);
+      continue;
+    }
+    kind = "array";
+    for (const r of rel) {
+      if (!isRecord(r)) continue;
+      for (const k of Object.keys(r)) keys.add(k);
+      if (typeof r.type === "string" && TYPE_VALUE.test(r.type)) {
+        types[r.type] = (types[r.type] ?? 0) + 1;
+        if (r.type === "company" && typeof r.id === "number" && firstCompanyId === null) firstCompanyId = r.id;
+      }
+    }
+  }
+  if (kind !== "array") return { related_shape: { kind: kind ?? "absent" }, firstCompanyId: null };
+  return { related_shape: { kind, item_keys: [...keys].sort(), type_counts: types }, firstCompanyId };
+}
