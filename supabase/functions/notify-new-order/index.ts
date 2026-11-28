@@ -12,7 +12,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import webpush from "npm:web-push@3.6.7";
 import { computeOrderVat, isServiceItem, lineNetHT, type VatItem } from "../_shared/order-vat.ts";
-import { mandateEmailParts, resolveOrderMandateState } from "../_shared/order-mandate.ts";
+import { assertMandateReads, mandateEmailParts, resolveOrderMandateState } from "../_shared/order-mandate.ts";
 import type { MandateRow } from "../_shared/sellsy-mandates.ts";
 
 const corsHeaders = {
@@ -191,10 +191,13 @@ Deno.serve(async (req: Request) => {
     };
     if (companyId) {
       try {
-        const [{ data: linkRaw }, { data: storedRaw }] = await Promise.all([
+        const [linkRes, storedRes] = await Promise.all([
           db.from("companies").select("sellsy_id,mandate_exempt").eq("id", companyId).maybeSingle(),
           db.from("company_mandates").select("*").eq("company_id", companyId).maybeSingle(),
         ]);
+        assertMandateReads(linkRes, storedRes);
+        const { data: linkRaw } = linkRes;
+        const { data: storedRaw } = storedRes;
         const link = linkRaw as { sellsy_id: string | null; mandate_exempt: boolean | null } | null;
         const sellsyId = link?.sellsy_id ?? null;
         const resolved = await resolveOrderMandateState({

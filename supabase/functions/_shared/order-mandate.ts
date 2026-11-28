@@ -58,3 +58,10 @@ export function mandateEmailParts(
       : null,
   };
 }
+
+/** supabase-js does not throw on query errors: turn any read error into a throw so callers fall back to no alert. */
+export function assertMandateReads(...results: { error: { message: string } | null }[]): void {
+  for (const r of results) {
+    if (r.error) throw new Error(r.error.message);
+  }
+}

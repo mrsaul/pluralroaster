@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { resolveOrderMandateState, mandateEmailParts } from "../../supabase/functions/_shared/order-mandate";
+import { resolveOrderMandateState, mandateEmailParts, assertMandateReads } from "../../supabase/functions/_shared/order-mandate";
 import type { MandateRow } from "../../supabase/functions/_shared/sellsy-mandates";
 
 const stored: MandateRow = {
@@ -67,5 +67,14 @@ describe("mandateEmailParts", () => {
     expect(a.clientLine).toBeNull();
     expect(a.adminLine).toBe("⚠ Mandat de prélèvement non signé — client non lié à Sellsy");
     expect(mandateEmailParts("unknown", "unchecked").adminLine).toBe("⚠ Mandat de prélèvement non signé — statut non vérifié");
+  });
+});
+
+describe("assertMandateReads", () => {
+  it("throws on a read error, so the caller keeps empty parts", () => {
+    expect(() => assertMandateReads({ error: null }, { error: { message: "42703" } })).toThrow("42703");
+  });
+  it("does not throw when there is no error (even with no row)", () => {
+    expect(() => assertMandateReads({ error: null }, { error: null })).not.toThrow();
   });
 });
