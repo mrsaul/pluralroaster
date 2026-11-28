@@ -1,12 +1,11 @@
 // PluralPro — Sellsy SEPA mandates. Deployed with verify_jwt=false; admin check is done here.
-// Mode `probe` (read-only): reports shape of Sellsy's mandate API. Returns only
-// status codes, key names, counts and status-like values. Never personal data.
+// Modes: `sync` (admin or cron: mirror every Sellsy mandate into company_mandates),
+// `check` (admin: re-check one company), `request-link` (signed-in client: ask for a signing link).
 import { corsHeaders, errorResponse, getSellsyToken, requireAdmin, requireUser, sellsyFetch, SellsyTimeoutError } from "../_shared/sellsy-client.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
-import { buildMandateRows, chooseLinkPath, fetchAllMandates, fetchCompanyMandates, sendMandateRequest, type CompanyLink } from "../_shared/sellsy-mandates.ts";
+import { assertMandatesUsable, buildMandateRows, chooseLinkPath, fetchAllMandates, fetchCompanyMandates, sendMandateRequest, type CompanyLink } from "../_shared/sellsy-mandates.ts";
 import { mandateCountsAsSigned, type MandateState } from "../_shared/mandate-state.ts";
 import { buildOwnerLinkEmail } from "../_shared/mandate-email.ts";
-import { describeRelated, describeShape, linkHosts, safeErrorMessage } from "../_shared/sellsy-probe.ts";
 
 const CHECK_TIMEOUT_MS = 10000;
 
@@ -38,11 +37,12 @@ async function runSync(db: Db) {
   if (runErr) throw new Error(`Sync run insert failed: ${runErr.message}`);
   try {
     const token = await getSellsyToken();
-    const mandates = await fetchAllMandates(token);
+    const mandates = await fetchAllMandates(token, sellsyFetch);
+    assertMandatesUsable(mandates);
     const companies = await loadCompanies(db);
     const now = new Date().toISOString();
-    // No link_requested_at / last_error keys: upsert leaves them untouched.
-    const rows = buildMandateRows(companies, mandates, now).map((r) => ({ ...r, updated_at: now }));
+    // No link_requested_at key: upsert leaves it untouched. last_error is cleared on success.
+    const rows = buildMandateRows(companies, mandates, now).map((r) => ({ ...r, updated_at: now, last_error: null }));
     // Single request = single statement = atomic: all rows or none.
     const { error } = await db.from("company_mandates").upsert(rows, { onConflict: "company_id" });
     if (error) throw new Error(`Upsert failed: ${error.message}`);
@@ -62,7 +62,7 @@ async function runCheck(db: Db, companyId: string) {
     let mandates: unknown[] = [];
     if (company.sellsyId) {
       const token = await getSellsyToken(CHECK_TIMEOUT_MS);
-      mandates = await fetchCompanyMandates(token, company.sellsyId, CHECK_TIMEOUT_MS);
+      mandates = await fetchCompanyMandates(token, company.sellsyId, CHECK_TIMEOUT_MS, sellsyFetch);
     }
     const now = new Date().toISOString();
     const [row] = buildMandateRows([company], mandates, now);
@@ -87,12 +87,6 @@ async function isCronCall(req: Request, db: Db): Promise<boolean> {
   return !error && data === true;
 }
 
-const SAUL_TEST_SELLSY_ID = 208;
-const PROBE_TIMEOUT_MS = 15000;
-const OWNER_EMAIL = "saulsuazaarango@gmail.com";
-// Render-only endpoint (returns subject/content, sends nothing). Never call /v2/email/send.
-const RENDER_PATH = "/v2/email/system-templates/gocardless_mandate_request";
-
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -102,101 +96,6 @@ function jsonResponse(body: unknown, status = 200) {
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object" && !Array.isArray(v);
-}
-
-async function runProbe(token: string) {
-  const opts = { timeoutMs: PROBE_TIMEOUT_MS };
-
-  const list = await sellsyFetch("/v2/mandates?limit=100", token, opts);
-  const shape = describeShape(list.json);
-
-  const company = await sellsyFetch(`/v2/companies/${SAUL_TEST_SELLSY_ID}`, token, opts);
-  const companyJson = isRecord(company.json) ? company.json : {};
-  const contact = companyJson.main_contact ?? companyJson.mainContact ?? companyJson.contact ?? null;
-  const contactFieldNames = isRecord(contact) ? Object.keys(contact).sort() : [];
-
-  // related shape + filter check (never returns the company id)
-  const rel = describeRelated(list.json);
-  let relatedFilterCheck: unknown = { skipped: "no company related item found" };
-  if (rel.firstCompanyId !== null) {
-    const r = await sellsyFetch("/v2/mandates/search?limit=100", token, {
-      ...opts,
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ filters: { related_objects: [{ type: "company", id: rel.firstCompanyId }] } }),
-    });
-    relatedFilterCheck = { status: r.status, count: describeShape(r.json).count };
-  }
-  const pag = isRecord(list.json) && isRecord(list.json.pagination) ? list.json.pagination : null;
-  const pagination = {
-    keys: pag ? Object.keys(pag).sort() : [],
-    total: pag && typeof pag.total === "number" ? pag.total : null,
-  };
-
-  // company 208 contact
-  const mainContactId = typeof companyJson.main_contact_id === "number" ? companyJson.main_contact_id : null;
-  let company208Contact: Record<string, unknown> = { has_main_contact: mainContactId !== null };
-  let renderVariants: unknown = { skipped: "no main_contact_id" };
-  if (mainContactId !== null) {
-    const c = await sellsyFetch(`/v2/contacts/${mainContactId}`, token, opts);
-    const cj = isRecord(c.json) ? c.json : {};
-    company208Contact = {
-      has_main_contact: true,
-      status: c.status,
-      field_names: Object.keys(cj).sort(),
-      email_is_owner: cj.email === OWNER_EMAIL,
-    };
-    const C = mainContactId;
-    const K = SAUL_TEST_SELLSY_ID;
-    const variants: { label: string; body: unknown }[] = [
-      { label: "A", body: { related: [{ type: "company", id: K }, { type: "contact", id: C }] } },
-      { label: "B", body: { related: [{ type: "contact", id: C }] } },
-      { label: "C", body: { related: [{ type: "company", id: K }], contact: { id: C, type: "people" } } },
-      { label: "D", body: { related: [{ type: "individual", id: K }], contact: { id: C, type: "contact" } } },
-      { label: "E", body: { related: [{ type: "company", id: K }], contact: { id: K, type: "company" } } },
-      { label: "F", body: { related: [{ type: "contact", id: C }], contact: { id: K, type: "company" } } },
-    ];
-    const results = [];
-    // render only: the system-template endpoint returns subject/content and sends nothing
-    for (const v of variants) {
-      const render = await sellsyFetch(RENDER_PATH, token, {
-        ...opts,
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(v.body),
-      });
-      const rj = isRecord(render.json) ? render.json : {};
-      results.push({
-        label: v.label,
-        status: render.status,
-        subject_length: typeof rj.subject === "string" ? rj.subject.length : null,
-        content_length: typeof rj.content === "string" ? rj.content.length : null,
-        content_link_hosts: typeof rj.content === "string" ? linkHosts(rj.content) : [],
-        error_message: render.ok ? null : safeErrorMessage(render.json),
-      });
-      if (render.ok) break;
-    }
-    renderVariants = results;
-  }
-
-  return {
-    list_status: list.status,
-    search_status: (relatedFilterCheck as { status?: number }).status ?? null,
-    fields: shape.fields,
-    nested_fields: shape.nested_fields,
-    status_values: shape.status_values,
-    count: shape.count,
-    company_208_main_contact: {
-      has_contact: isRecord(contact) && contactFieldNames.length > 0,
-      field_names: contactFieldNames,
-      company_field_names: Object.keys(companyJson).sort(),
-    },
-    related_shape: rel.related_shape,
-    related_filter_check: relatedFilterCheck,
-    pagination,
-    company_208_contact: company208Contact,
-    render_variants: renderVariants,
-  };
 }
 
 const LINK_LOOKUP_TIMEOUT_MS = 5000;
@@ -239,6 +138,8 @@ async function runRequestLink(db: Db, user: { userId: string; email: string | nu
     .select("company_id, first_name, last_name")
     .eq("user_id", user.userId)
     .not("company_id", "is", null)
+    .order("is_primary", { ascending: false, nullsFirst: false })
+    .order("created_at", { ascending: true })
     .limit(1)
     .maybeSingle();
   if (!contact?.company_id) return { status: 403, body: { error: "no_company" } };
@@ -319,10 +220,7 @@ Deno.serve(async (req) => {
       return jsonResponse(result.body, result.status);
     }
 
-    if (body.mode !== "probe") return errorResponse(400, "Unknown mode");
-
-    const token = await getSellsyToken();
-    return jsonResponse(await runProbe(token));
+    return errorResponse(400, "Unknown mode");
   } catch (err) {
     if (err instanceof Response) return err;
     if (err instanceof SellsyTimeoutError) return errorResponse(504, "Sellsy timeout");

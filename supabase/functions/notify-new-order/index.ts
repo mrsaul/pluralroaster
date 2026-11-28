@@ -12,7 +12,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import webpush from "npm:web-push@3.6.7";
 import { computeOrderVat, isServiceItem, lineNetHT, type VatItem } from "../_shared/order-vat.ts";
-import { assertMandateReads, mandateEmailParts, resolveOrderMandateState } from "../_shared/order-mandate.ts";
 import type { MandateRow } from "../_shared/sellsy-mandates.ts";
 
 const corsHeaders = {
@@ -183,7 +182,7 @@ Deno.serve(async (req: Request) => {
     const ref = orderId.slice(0, 8).toUpperCase();
 
     // ── SEPA mandate alert (never blocks or breaks the order emails) ───────
-    let mandateParts: ReturnType<typeof mandateEmailParts> = {
+    let mandateParts: { adminLine: string | null; subjectSuffix: string; pushSuffix: string; clientLine: string | null } = {
       adminLine: null,
       subjectSuffix: "",
       pushSuffix: "",
@@ -191,6 +190,10 @@ Deno.serve(async (req: Request) => {
     };
     if (companyId) {
       try {
+        // Dynamic import: a missing mandate file in a deploy bundle must not stop the function booting.
+        const { assertMandateReads, mandateEmailParts, resolveOrderMandateState } = await import("../_shared/order-mandate.ts");
+        const { fetchCompanyMandates } = await import("../_shared/sellsy-mandates.ts");
+        const { getSellsyToken, sellsyFetch } = await import("../_shared/sellsy-client.ts");
         const [linkRes, storedRes] = await Promise.all([
           db.from("companies").select("sellsy_id,mandate_exempt").eq("id", companyId).maybeSingle(),
           db.from("company_mandates").select("*").eq("company_id", companyId).maybeSingle(),
@@ -207,16 +210,14 @@ Deno.serve(async (req: Request) => {
           companyId,
           timeoutMs: 3000,
           fetchLive: async () => {
-            const { getSellsyToken } = await import("../_shared/sellsy-client.ts");
-            const { fetchCompanyMandates } = await import("../_shared/sellsy-mandates.ts");
             const token = await getSellsyToken(3000);
-            return fetchCompanyMandates(token, sellsyId!, 3000);
+            return fetchCompanyMandates(token, sellsyId!, 3000, sellsyFetch);
           },
         });
         if (resolved.fresh) {
           const { error: upsertErr } = await db
             .from("company_mandates")
-            .upsert({ ...resolved.fresh, updated_at: new Date().toISOString() }, { onConflict: "company_id" });
+            .upsert({ ...resolved.fresh, updated_at: new Date().toISOString(), last_error: null }, { onConflict: "company_id" });
           if (upsertErr) console.warn("[notify-new-order] mandate upsert failed:", upsertErr.message);
         }
         mandateParts = mandateEmailParts(resolved.state, resolved.reason);
