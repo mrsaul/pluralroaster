@@ -129,3 +129,4 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION public.mandate_run_sync() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.mandate_run_sync() TO service_role;

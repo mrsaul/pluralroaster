@@ -93,6 +93,59 @@ BEGIN
 END $$;
 RESET ROLE;
 
+-- ── Roaster/packaging user without a contact row: sees nothing ──────────────
+DO $$
+DECLARE u uuid;
+BEGIN
+  SELECT r.user_id INTO u FROM public.user_roles r
+  WHERE r.role IN ('roaster'::public.app_role, 'packaging'::public.app_role)
+    AND NOT EXISTS (SELECT 1 FROM public.contacts c WHERE c.user_id = r.user_id)
+  LIMIT 1;
+  PERFORM set_config('t.staff', coalesce(u::text, ''), true);
+  IF u IS NULL THEN RAISE NOTICE 'no roaster/packaging user without contact: staff check skipped'; END IF;
+END $$;
+
+SELECT set_config('request.jwt.claims',
+  json_build_object('sub', coalesce(nullif(current_setting('t.staff'), ''), current_setting('t.ua')),
+                    'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE n int;
+BEGIN
+  IF current_setting('t.staff') <> '' THEN
+    SELECT count(*) INTO n FROM public.company_mandates;
+    IF n <> 0 THEN RAISE EXCEPTION 'FAIL: staff user sees % mandate rows', n; END IF;
+  END IF;
+END $$;
+RESET ROLE;
+
+-- ── companies.mandate_exempt: admin can update, client cannot ───────────────
+SELECT set_config('request.jwt.claims',
+  json_build_object('sub', current_setting('t.ua'), 'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE n int := 0;
+BEGIN
+  BEGIN
+    UPDATE public.companies SET mandate_exempt = true WHERE id = current_setting('t.a')::uuid;
+    GET DIAGNOSTICS n = ROW_COUNT;
+  EXCEPTION WHEN insufficient_privilege THEN n := 0; END;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: client updated mandate_exempt (% rows)', n; END IF;
+END $$;
+RESET ROLE;
+
+SELECT set_config('request.jwt.claims',
+  json_build_object('sub', current_setting('t.adm'), 'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE n int;
+BEGIN
+  UPDATE public.companies SET mandate_exempt = true WHERE id = current_setting('t.a')::uuid;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: admin mandate_exempt update affected % rows', n; END IF;
+END $$;
+RESET ROLE;
+
 -- ── Claim RPC (service role / postgres) ─────────────────────────────────────
 DO $$
 DECLARE a uuid := current_setting('t.a')::uuid; r boolean;
