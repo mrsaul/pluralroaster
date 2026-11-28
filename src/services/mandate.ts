@@ -27,6 +27,9 @@ export async function getMyMandate(): Promise<MyMandate | null> {
     .from("contacts")
     .select("company_id")
     .eq("user_id", user.id)
+    .not("company_id", "is", null)
+    .order("is_primary", { ascending: false, nullsFirst: false })
+    .order("created_at", { ascending: true })
     .limit(1)
     .maybeSingle();
   if (contactError) throw contactError;

@@ -14,7 +14,7 @@ vi.mock("@/integrations/supabase/client", () => ({
     functions: { invoke: h.invoke },
     from: (table: string) => {
       const chain: Record<string, unknown> = {};
-      for (const m of ["select", "limit"]) chain[m] = () => chain;
+      for (const m of ["select", "limit", "not", "order"]) chain[m] = () => chain;
       chain.eq = (...a: unknown[]) => {
         h.eqCalls.push(a);
         return Object.assign(Promise.resolve(h.tables[table]), chain);

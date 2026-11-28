@@ -3,7 +3,9 @@
 --
 -- Setup (not in this migration, per environment): store two Vault secrets
 --   select vault.create_secret('https://<project>.supabase.co/functions/v1/<mandate-fn>', 'mandate_sync_url');
---   select vault.create_secret('<same value as the MANDATE_CRON_SECRET function secret>', 'mandate_cron_secret');
+--   select vault.create_secret('<a long random string>', 'mandate_cron_secret');
+-- The function checks only the Vault secret mandate_cron_secret (via mandate_cron_secret_ok); there is no
+-- function-level secret to set.
 -- Until both exist, mandate_run_sync() is a no-op.
 
 CREATE EXTENSION IF NOT EXISTS pg_net;
@@ -123,7 +125,8 @@ BEGIN
   PERFORM net.http_post(
     url := v_url,
     body := jsonb_build_object('mode', 'sync'),
-    headers := jsonb_build_object('Content-Type', 'application/json', 'x-mandate-cron-secret', v_secret)
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-mandate-cron-secret', v_secret),
+    timeout_milliseconds := 30000
   );
 END;
 $$;
