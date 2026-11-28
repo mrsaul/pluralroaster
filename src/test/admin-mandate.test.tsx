@@ -45,7 +45,7 @@ vi.mock("@/integrations/supabase/client", () => {
 import { AdminClientsSection } from "@/components/AdminClientsSection";
 import { AdminClientDetail } from "@/components/AdminClientDetail";
 import { MandateBadge } from "@/components/MandateBadge";
-import { isMandateFlagged, mandateBadgeLabel, formatCheckedAgo } from "@/lib/mandateAdmin";
+import { isMandateFlagged, mandateBadgeLabel, formatCheckedAgo, orderMandateClient } from "@/lib/mandateAdmin";
 import { companyRowToAppClient } from "@/lib/adminClients";
 
 function client(overrides: Partial<AppClient> = {}): AppClient {
@@ -83,6 +83,12 @@ describe("mandate helpers", () => {
     expect(formatCheckedAgo("2026-11-28T11:55:30Z", now)).toBe("vérifié il y a 4 min");
     expect(formatCheckedAgo("2026-11-28T11:59:59Z", now)).toBe("vérifié il y a 0 min");
     expect(formatCheckedAgo("2026-11-28T10:30:00Z", now)).toBe("vérifié il y a 1 h");
+  });
+  it("finds an order's client by company only", () => {
+    const byId = new Map([["c1", { id: "c1" }]]);
+    expect(orderMandateClient({ company_id: "c1" }, byId)).toEqual({ id: "c1" });
+    expect(orderMandateClient({ company_id: null }, byId)).toBeUndefined();
+    expect(orderMandateClient({ company_id: "zz" }, byId)).toBeUndefined();
   });
   it("maps the embedded mandate (object or one-element array) and exempt flag", () => {
     const base = { id: "c1", name: "X", created_at: "", updated_at: "" };

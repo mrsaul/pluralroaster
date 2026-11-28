@@ -68,6 +68,7 @@ import { ClientSyncCard } from "@/components/ClientSyncCard";
 import { AdminProductsList } from "@/components/AdminProductsList";
 import { ADMIN_CLIENTS_SELECT, companyRowToAppClient } from "@/lib/adminClients";
 import { MandateBadge } from "@/components/MandateBadge";
+import { orderMandateClient } from "@/lib/mandateAdmin";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -1374,15 +1375,11 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
     [adminOrders],
   );
 
-  /** Mandate badge for an order's company (reuses the loaded clients; no badge without a company). */
-  const mandateBadgeFor = (o: { company_id: string | null; user_id: string | null }) => {
-    const c = o.company_id
-      ? clients.find((x) => x.id === o.company_id)
-      : o.user_id
-        ? clients.find((x) => x.user_id === o.user_id)
-        : undefined;
-    if (!c) return null;
-    return <MandateBadge state={c.mandate_state} reason={c.mandate_reason} exempt={c.mandate_exempt} />;
+  const clientsById = useMemo(() => new Map(clients.map((c) => [c.id, c])), [clients]);
+  /** Mandate badge for an order's company only (no company_id: no badge). */
+  const renderMandateBadge = (o: { company_id: string | null }, className?: string) => {
+    const c = orderMandateClient(o, clientsById);
+    return c ? <MandateBadge state={c.mandate_state} reason={c.mandate_reason} exempt={c.mandate_exempt} className={className} /> : null;
   };
 
   /* ── Invoicing orders mapped ── */
@@ -1688,7 +1685,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
                               <p className="font-semibold text-foreground truncate leading-tight">
                                 {order.client_name || order.user_email || "—"}
                               </p>
-                              {mandateBadgeFor(order) && <div className="mt-1">{mandateBadgeFor(order)}</div>}
+                              {renderMandateBadge(order, "mt-1")}
                               <p className="text-xs text-muted-foreground mt-0.5 font-mono">
                                 #{order.id.slice(0, 8).toUpperCase()} · {format(parseISO(order.created_at), "d MMM, HH:mm", { locale: fr })}
                               </p>
@@ -1808,7 +1805,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
                               <TableCell className="text-foreground text-sm">
                                 <span className="flex items-center gap-1.5">
                                   {order.client_name || order.user_email || (order.user_id ? order.user_id.slice(0, 8) + "…" : "—")}
-                                  {mandateBadgeFor(order)}
+                                  {renderMandateBadge(order)}
                                   {order.notes && (
                                     <span title={order.notes} className="text-brand-orange-700 dark:text-amber-300">
                                       <MessageSquare className="w-3.5 h-3.5" aria-label="Note du client" />
@@ -2303,7 +2300,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
                 <div className="rounded-lg bg-muted/40 p-3">
                   <p className="text-xs text-muted-foreground">Client</p>
                   <p className="mt-1 text-sm font-medium text-foreground">{selectedOrder.client_name || selectedOrder.user_email || "Inconnu"}</p>
-                  {mandateBadgeFor(selectedOrder) && <div className="mt-1">{mandateBadgeFor(selectedOrder)}</div>}
+                  {renderMandateBadge(selectedOrder, "mt-1")}
                   {selectedOrder.user_email && selectedOrder.client_name && (
                     <p className="text-xs text-muted-foreground mt-0.5">{selectedOrder.user_email}</p>
                   )}
@@ -2621,7 +2618,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
                   <div className="rounded-lg bg-muted/40 p-3">
                     <p className="text-xs text-muted-foreground">Client</p>
                     <p className="mt-1 text-sm font-medium text-foreground">{selectedOrder.client_name || selectedOrder.user_email || "Inconnu"}</p>
-                  {mandateBadgeFor(selectedOrder) && <div className="mt-1">{mandateBadgeFor(selectedOrder)}</div>}
+                  {renderMandateBadge(selectedOrder, "mt-1")}
                     {selectedOrder.user_email && selectedOrder.client_name && (
                       <p className="text-xs text-muted-foreground mt-0.5">{selectedOrder.user_email}</p>
                     )}

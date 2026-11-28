@@ -31,3 +31,11 @@ export function formatCheckedAgo(checkedAt: string | null | undefined, now: Date
   if (minutes >= 60) return `vérifié il y a ${Math.floor(minutes / 60)} h`;
   return `vérifié il y a ${minutes} min`;
 }
+
+/** Client whose mandate badge an order shows: looked up by company only, never by user. */
+export function orderMandateClient<C>(
+  order: { company_id: string | null },
+  clientsById: Map<string, C>,
+): C | undefined {
+  return order.company_id ? clientsById.get(order.company_id) : undefined;
+}
