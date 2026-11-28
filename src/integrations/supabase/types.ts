@@ -158,6 +158,7 @@ export type Database = {
           last_synced_at: string | null
           legal_company_name: string | null
           legal_form: string | null
+          mandate_exempt: boolean
           min_order_kg: number | null
           mobile: string | null
           naf_code: string | null
@@ -211,6 +212,7 @@ export type Database = {
           last_synced_at?: string | null
           legal_company_name?: string | null
           legal_form?: string | null
+          mandate_exempt?: boolean
           min_order_kg?: number | null
           mobile?: string | null
           naf_code?: string | null
@@ -264,6 +266,7 @@ export type Database = {
           last_synced_at?: string | null
           legal_company_name?: string | null
           legal_form?: string | null
+          mandate_exempt?: boolean
           min_order_kg?: number | null
           mobile?: string | null
           naf_code?: string | null
@@ -743,6 +746,77 @@ export type Database = {
           stock_units?: number
           unit_label?: string
           updated_at?: string
+        }
+        Relationships: []
+      }
+      company_mandates: {
+        Row: {
+          checked_at: string | null
+          company_id: string
+          last_error: string | null
+          link_requested_at: string | null
+          reason: string | null
+          sellsy_mandate_id: string | null
+          sellsy_status: string | null
+          state: string
+          updated_at: string | null
+        }
+        Insert: {
+          checked_at?: string | null
+          company_id: string
+          last_error?: string | null
+          link_requested_at?: string | null
+          reason?: string | null
+          sellsy_mandate_id?: string | null
+          sellsy_status?: string | null
+          state: string
+          updated_at?: string | null
+        }
+        Update: {
+          checked_at?: string | null
+          company_id?: string
+          last_error?: string | null
+          link_requested_at?: string | null
+          reason?: string | null
+          sellsy_mandate_id?: string | null
+          sellsy_status?: string | null
+          state?: string
+          updated_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_mandates_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: true
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      mandate_sync_runs: {
+        Row: {
+          companies_checked: number | null
+          error: string | null
+          finished_at: string | null
+          id: number
+          ok: boolean | null
+          started_at: string | null
+        }
+        Insert: {
+          companies_checked?: number | null
+          error?: string | null
+          finished_at?: string | null
+          id?: number
+          ok?: boolean | null
+          started_at?: string | null
+        }
+        Update: {
+          companies_checked?: number | null
+          error?: string | null
+          finished_at?: string | null
+          id?: number
+          ok?: boolean | null
+          started_at?: string | null
         }
         Relationships: []
       }
@@ -1672,6 +1746,7 @@ export type Database = {
             }
             Returns: Json
           }
+      claim_mandate_link_request: { Args: { p_company_id: string }; Returns: boolean }
       current_user_has_password: { Args: never; Returns: boolean }
       ensure_current_user_role: {
         Args: never
@@ -1724,6 +1799,8 @@ export type Database = {
         Returns: string
       }
       kitchen_cron_secret_ok: { Args: { p_secret: string }; Returns: boolean }
+      mandate_cron_secret_ok: { Args: { p_secret: string }; Returns: boolean }
+      mandate_run_sync: { Args: never; Returns: undefined }
       kitchen_decline_order: {
         Args: { p_note: string; p_order_id: string }
         Returns: undefined
