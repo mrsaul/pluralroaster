@@ -64,6 +64,15 @@ export async function requireAdmin(req: Request): Promise<{ userId: string }> {
   return { userId: user.id };
 }
 
+/** Throws a 401 Response unless the caller has a valid JWT (any role). */
+export async function requireUser(req: Request): Promise<{ userId: string; email: string | null }> {
+  const authHeader = getRequestBearerToken(req);
+  const supabase = createUserScopedSupabaseClient(authHeader);
+  const { data: { user }, error } = await supabase.auth.getUser();
+  if (error || !user?.id) throw errorResponse(401, "Unauthorized");
+  return { userId: user.id, email: user.email ?? null };
+}
+
 export function getSellsyApiBaseUrl() {
   const configured = Deno.env.get("SELLSY_API_BASE_URL");
   if (!configured) return SELLSY_DEFAULT_API_BASE_URL;

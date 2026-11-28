@@ -112,3 +112,34 @@ export async function fetchAllMandates(token: string, fetcher?: SellsyFetcher): 
   }
   return all;
 }
+
+export type SendResult = { sent: true } | { sent: false; reason: "unsupported" | "error" };
+export type LinkResultKind = "sent" | "owner_notified" | "already_requested" | "not_needed";
+
+/**
+ * Automatic GoCardless signing email via Sellsy is NOT available this release: the render endpoint
+ * returned 400 for every body shape and /v2/email/send is "available upon request only"
+ * (see "Probe findings" in docs/superpowers/specs/2026-11-28-sepa-mandate-alert-design.md).
+ * Never calls Sellsy. Arguments are kept for the day a send endpoint exists.
+ */
+export function sendMandateRequest(
+  _token: string,
+  _sellsyCompanyId: string,
+  _mainContactId: string | null,
+  _existingPendingMandateId: string | null,
+): Promise<SendResult> {
+  return Promise.resolve({ sent: false, reason: "unsupported" });
+}
+
+export function chooseLinkPath(p: {
+  stateSigned: boolean;
+  exempt: boolean;
+  claimed: boolean;
+  mainContact: boolean;
+  sendResult: SendResult;
+}): LinkResultKind {
+  if (p.stateSigned || p.exempt) return "not_needed";
+  if (!p.claimed) return "already_requested";
+  if (!p.mainContact || !p.sendResult.sent) return "owner_notified";
+  return "sent";
+}

@@ -5,7 +5,10 @@ import {
   extractMandateStatus,
   fetchAllMandates,
   fetchCompanyMandates,
+  chooseLinkPath,
+  sendMandateRequest,
 } from "../../supabase/functions/_shared/sellsy-mandates";
+import { buildOwnerLinkEmail, escapeHtml } from "../../supabase/functions/_shared/mandate-email";
 
 const m = (id: number, status: unknown, companyId: number | string = 100) => ({
   id,
@@ -95,4 +98,41 @@ describe("fetchCompanyMandates", () => {
     const fetcher = vi.fn().mockResolvedValue({ status: 500, ok: false, json: {} });
     await expect(fetchCompanyMandates("t", "208", 3000, fetcher)).rejects.toThrow("500");
   });
+});
+
+describe("chooseLinkPath", () => {
+  const base = { stateSigned: false, exempt: false, claimed: true, mainContact: true, sendResult: { sent: false, reason: "unsupported" } as const };
+  it("signed -> not_needed", () => expect(chooseLinkPath({ ...base, stateSigned: true })).toBe("not_needed"));
+  it("exempt -> not_needed", () => expect(chooseLinkPath({ ...base, exempt: true })).toBe("not_needed"));
+  it("not claimed -> already_requested", () => expect(chooseLinkPath({ ...base, claimed: false })).toBe("already_requested"));
+  it("no main contact -> owner_notified", () => expect(chooseLinkPath({ ...base, mainContact: false, sendResult: { sent: true } })).toBe("owner_notified"));
+  it("send unsupported -> owner_notified", () => expect(chooseLinkPath(base)).toBe("owner_notified"));
+  it("send error -> owner_notified", () => expect(chooseLinkPath({ ...base, sendResult: { sent: false, reason: "error" } })).toBe("owner_notified"));
+  it("send ok -> sent", () => expect(chooseLinkPath({ ...base, sendResult: { sent: true } })).toBe("sent"));
+});
+
+describe("sendMandateRequest", () => {
+  it("is unsupported and does not call Sellsy", async () => {
+    expect(await sendMandateRequest("t", "208", "5", null)).toEqual({ sent: false, reason: "unsupported" });
+  });
+});
+
+describe("owner link email", () => {
+  const args = { companyName: "Café <script>alert(1)</script>", requesterName: "Jo & Co", requesterEmail: "jo@x.fr", reasonLine: "envoi automatique indisponible", mainContactName: "Ana Diaz" };
+  it("subject is verbatim", () => {
+    expect(buildOwnerLinkEmail({ ...args, companyName: "Café Rio" }).subject).toBe("Client Café Rio demande le lien de signature du mandat");
+  });
+  it("escapes html everywhere", () => {
+    const { html, subject } = buildOwnerLinkEmail(args);
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;");
+    expect(html).toContain("Jo &amp; Co");
+    expect(html).toContain("Contact principal Sellsy : Ana Diaz");
+    expect(html).toContain("Envoyez l'invitation au mandat depuis Sellsy (fiche client → Prélèvement).");
+    expect(subject).toContain("<script>");
+  });
+  it("handles missing main contact", () => {
+    expect(buildOwnerLinkEmail({ ...args, mainContactName: null }).html).toContain("pas de contact principal dans Sellsy");
+  });
+  it("escapeHtml", () => expect(escapeHtml(`<a href="x">'&`)).toBe("&lt;a href=&quot;x&quot;&gt;&#39;&amp;"));
 });

@@ -1,9 +1,11 @@
 // PluralPro — Sellsy SEPA mandates. Deployed with verify_jwt=false; admin check is done here.
 // Mode `probe` (read-only): reports shape of Sellsy's mandate API. Returns only
 // status codes, key names, counts and status-like values. Never personal data.
-import { corsHeaders, errorResponse, getSellsyToken, requireAdmin, sellsyFetch, SellsyTimeoutError } from "../_shared/sellsy-client.ts";
+import { corsHeaders, errorResponse, getSellsyToken, requireAdmin, requireUser, sellsyFetch, SellsyTimeoutError } from "../_shared/sellsy-client.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
-import { buildMandateRows, fetchAllMandates, fetchCompanyMandates, type CompanyLink } from "../_shared/sellsy-mandates.ts";
+import { buildMandateRows, chooseLinkPath, fetchAllMandates, fetchCompanyMandates, sendMandateRequest, type CompanyLink } from "../_shared/sellsy-mandates.ts";
+import { mandateCountsAsSigned, type MandateState } from "../_shared/mandate-state.ts";
+import { buildOwnerLinkEmail } from "../_shared/mandate-email.ts";
 import { describeRelated, describeShape, linkHosts, safeErrorMessage } from "../_shared/sellsy-probe.ts";
 
 const CHECK_TIMEOUT_MS = 10000;
@@ -197,6 +199,100 @@ async function runProbe(token: string) {
   };
 }
 
+const LINK_LOOKUP_TIMEOUT_MS = 5000;
+
+/** Best effort: main contact id + display name from Sellsy. Never throws. */
+async function lookupMainContact(sellsyId: string): Promise<{ id: string; name: string | null } | null> {
+  try {
+    const deadline = Date.now() + LINK_LOOKUP_TIMEOUT_MS;
+    const token = await getSellsyToken(LINK_LOOKUP_TIMEOUT_MS);
+    const left = () => Math.max(500, deadline - Date.now());
+    const co = await sellsyFetch(`/v2/companies/${encodeURIComponent(sellsyId)}`, token, { timeoutMs: left() });
+    const cid = isRecord(co.json) ? co.json.main_contact_id : null;
+    if (co.status !== 200 || (typeof cid !== "number" && typeof cid !== "string")) return null;
+    const ct = await sellsyFetch(`/v2/contacts/${cid}`, token, { timeoutMs: left() });
+    const cj = isRecord(ct.json) ? ct.json : {};
+    const name = [cj.first_name, cj.last_name].filter((x): x is string => typeof x === "string" && !!x).join(" ");
+    return { id: String(cid), name: name || null };
+  } catch {
+    return null;
+  }
+}
+
+async function sendOwnerEmail(subject: string, html: string): Promise<void> {
+  const apiKey = Deno.env.get("RESEND_API_KEY");
+  const to = Deno.env.get("ADMIN_EMAIL");
+  const from = Deno.env.get("FROM_EMAIL") ?? "noreply@pluralroaster.com";
+  if (!apiKey || !to) throw new Error("Resend not configured");
+  const resp = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ from, to, subject, html }),
+  });
+  if (!resp.ok) throw new Error(`Resend error ${resp.status}`);
+}
+
+async function runRequestLink(db: Db, user: { userId: string; email: string | null }) {
+  // Company comes only from the caller's contacts row, never from the body.
+  const { data: contact } = await db
+    .from("contacts")
+    .select("company_id, first_name, last_name")
+    .eq("user_id", user.userId)
+    .not("company_id", "is", null)
+    .limit(1)
+    .maybeSingle();
+  if (!contact?.company_id) return { status: 403, body: { error: "no_company" } };
+  const companyId = String(contact.company_id);
+
+  const { data: company } = await db
+    .from("companies")
+    .select("name, sellsy_id, mandate_exempt")
+    .eq("id", companyId)
+    .maybeSingle();
+  if (!company) return { status: 403, body: { error: "no_company" } };
+  const { data: mandate } = await db
+    .from("company_mandates")
+    .select("state")
+    .eq("company_id", companyId)
+    .maybeSingle();
+  const state = (mandate?.state ?? "missing") as MandateState;
+  const exempt = company.mandate_exempt === true;
+  const stateSigned = mandateCountsAsSigned(state, false);
+
+  if (stateSigned || exempt) {
+    return { status: 200, body: { result: chooseLinkPath({ stateSigned, exempt, claimed: false, mainContact: false, sendResult: { sent: false, reason: "unsupported" } }) } };
+  }
+
+  const { data: claimed, error: claimErr } = await db.rpc("claim_mandate_link_request", { p_company_id: companyId });
+  if (claimErr) throw new Error(`Claim failed: ${claimErr.message}`);
+  if (claimed !== true) return { status: 200, body: { result: "already_requested" } };
+
+  const main = company.sellsy_id ? await lookupMainContact(String(company.sellsy_id)) : null;
+  // Sellsy sending is unsupported this release (see sendMandateRequest); owner is always notified.
+  const sendResult = await sendMandateRequest("", String(company.sellsy_id ?? ""), main?.id ?? null, null);
+  const kind = chooseLinkPath({ stateSigned, exempt, claimed: true, mainContact: !!main, sendResult });
+  if (kind === "sent") return { status: 200, body: { result: "sent", recipient: main?.name?.split(" ")[0] ?? "" } };
+
+  const { data: profile } = await db.from("profiles").select("full_name, email").eq("id", user.userId).maybeSingle();
+  const contactName = [contact.first_name, contact.last_name].filter(Boolean).join(" ");
+  const { subject, html } = buildOwnerLinkEmail({
+    companyName: String(company.name ?? ""),
+    requesterName: profile?.full_name || contactName || null,
+    requesterEmail: profile?.email ?? user.email,
+    reasonLine: main ? "envoi automatique indisponible" : "pas de contact principal dans Sellsy",
+    mainContactName: main?.name ?? null,
+  });
+  try {
+    await sendOwnerEmail(subject, html);
+  } catch (err) {
+    console.error("request-link owner email failed:", err instanceof Error ? err.message : "unknown");
+    // Release the claim so the client can retry.
+    await db.from("company_mandates").update({ link_requested_at: null }).eq("company_id", companyId);
+    return { status: 502, body: { error: "notify_failed" } };
+  }
+  return { status: 200, body: { result: "owner_notified" } };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
@@ -207,6 +303,12 @@ Deno.serve(async (req) => {
       const db = serviceClient();
       if (!(await isCronCall(req, db))) await requireAdmin(req);
       return jsonResponse(await runSync(db));
+    }
+
+    if (body.mode === "request-link") {
+      const user = await requireUser(req);
+      const result = await runRequestLink(serviceClient(), user);
+      return jsonResponse(result.body, result.status);
     }
 
     await requireAdmin(req);
