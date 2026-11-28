@@ -1,5 +1,5 @@
-// Sellsy SEPA mandate sync logic. Pure helpers plus fetchers that take an injectable fetcher
-// (default: sellsyFetch, loaded lazily so tests never import the Deno-only client).
+// Sellsy SEPA mandate sync logic. Pure helpers plus fetchers that take a required, injectable
+// fetcher (callers pass sellsyFetch; tests pass a mock so they never import the Deno-only client).
 import { bestMandateState, normalizeSellsyStatus, type MandateState } from "./mandate-state.ts";
 
 export type CompanyLink = { companyId: string; sellsyId: string | null };
@@ -72,22 +72,25 @@ export function buildMandateRows(companies: CompanyLink[], mandates: unknown[], 
   });
 }
 
-async function defaultFetcher(): Promise<SellsyFetcher> {
-  return (await import("./sellsy-client.ts")).sellsyFetch;
+function dataOf(json: unknown): unknown[] {
+  if (isRecord(json) && Array.isArray(json.data)) return json.data;
+  throw new Error("Sellsy mandate response has no data array");
 }
 
-function dataOf(json: unknown): unknown[] {
-  return isRecord(json) && Array.isArray(json.data) ? json.data : [];
+/** Throws when mandates came back but none can be tied to a company (response shape changed). */
+export function assertMandatesUsable(mandates: unknown[]): void {
+  if (mandates.length > 0 && !mandates.some((m) => extractMandateCompanyId(m) !== null)) {
+    throw new Error("Sellsy mandates carry no company reference");
+  }
 }
 
 export async function fetchCompanyMandates(
   token: string,
   sellsyCompanyId: string,
   timeoutMs: number,
-  fetcher?: SellsyFetcher,
+  fetcher: SellsyFetcher,
 ): Promise<unknown[]> {
-  const f = fetcher ?? await defaultFetcher();
-  const res = await f("/v2/mandates/search?limit=100", token, {
+  const res = await fetcher("/v2/mandates/search?limit=100", token, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ filters: { related_objects: [{ type: "company", id: Number(sellsyCompanyId) }] } }),
@@ -97,18 +100,22 @@ export async function fetchCompanyMandates(
   return dataOf(res.json);
 }
 
-export async function fetchAllMandates(token: string, fetcher?: SellsyFetcher): Promise<unknown[]> {
-  const f = fetcher ?? await defaultFetcher();
+export async function fetchAllMandates(token: string, fetcher: SellsyFetcher): Promise<unknown[]> {
   const all: unknown[] = [];
+  let reportedTotal: number | null = null;
   for (let offset = 0; ; offset += PAGE_SIZE) {
-    const res = await f(`/v2/mandates?limit=${PAGE_SIZE}&offset=${offset}`, token);
+    const res = await fetcher(`/v2/mandates?limit=${PAGE_SIZE}&offset=${offset}`, token);
     if (res.status !== 200) throw new Error(`Sellsy mandate list failed [${res.status}]`);
     const data = dataOf(res.json);
     all.push(...data);
     const total = isRecord(res.json) && isRecord(res.json.pagination) && typeof res.json.pagination.total === "number"
       ? res.json.pagination.total
       : null;
+    if (total !== null) reportedTotal = total;
     if (data.length < PAGE_SIZE || (total !== null && offset + data.length >= total)) break;
+  }
+  if (reportedTotal !== null && reportedTotal > 0 && all.length === 0) {
+    throw new Error("Sellsy reported mandates but returned none");
   }
   return all;
 }
@@ -119,7 +126,7 @@ export type LinkResultKind = "sent" | "owner_notified" | "already_requested" | "
 /**
  * Automatic GoCardless signing email via Sellsy is NOT available this release: the render endpoint
  * returned 400 for every body shape and /v2/email/send is "available upon request only"
- * (see "Probe findings" in docs/superpowers/specs/2026-11-28-sepa-mandate-alert-design.md).
+ * (see the findings section of docs/superpowers/specs/2026-11-28-sepa-mandate-alert-design.md).
  * Never calls Sellsy. Arguments are kept for the day a send endpoint exists.
  */
 export function sendMandateRequest(

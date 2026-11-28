@@ -5,6 +5,7 @@ import {
   extractMandateStatus,
   fetchAllMandates,
   fetchCompanyMandates,
+  assertMandatesUsable,
   chooseLinkPath,
   sendMandateRequest,
 } from "../../supabase/functions/_shared/sellsy-mandates";
@@ -135,4 +136,30 @@ describe("owner link email", () => {
     expect(buildOwnerLinkEmail({ ...args, mainContactName: null }).html).toContain("pas de contact principal dans Sellsy");
   });
   it("escapeHtml", () => expect(escapeHtml(`<a href="x">'&`)).toBe("&lt;a href=&quot;x&quot;&gt;&#39;&amp;"));
+});
+
+describe("empty or changed Sellsy response guards", () => {
+  it("fetchAllMandates throws when the body has no data array", async () => {
+    const fetcher = vi.fn().mockResolvedValue({ status: 200, ok: true, json: { items: [] } });
+    await expect(fetchAllMandates("t", fetcher)).rejects.toThrow("no data array");
+  });
+  it("fetchCompanyMandates throws when the body has no data array", async () => {
+    const fetcher = vi.fn().mockResolvedValue({ status: 200, ok: true, json: "oops" });
+    await expect(fetchCompanyMandates("t", "208", 3000, fetcher)).rejects.toThrow("no data array");
+  });
+  it("fetchAllMandates throws when total > 0 but nothing accumulated", async () => {
+    const fetcher = vi.fn().mockResolvedValue({ status: 200, ok: true, json: { data: [], pagination: { total: 42 } } });
+    await expect(fetchAllMandates("t", fetcher)).rejects.toThrow();
+  });
+  it("fetchAllMandates accepts a genuinely empty account", async () => {
+    const fetcher = vi.fn().mockResolvedValue({ status: 200, ok: true, json: { data: [], pagination: { total: 0 } } });
+    await expect(fetchAllMandates("t", fetcher)).resolves.toEqual([]);
+  });
+  it("assertMandatesUsable throws when mandates exist but none has a company id", () => {
+    expect(() => assertMandatesUsable([{ id: 1, status: "active" }, { id: 2, related: [] }])).toThrow();
+  });
+  it("assertMandatesUsable passes for empty list and when at least one has a company id", () => {
+    expect(() => assertMandatesUsable([])).not.toThrow();
+    expect(() => assertMandatesUsable([{ id: 1 }, m(2, "active")])).not.toThrow();
+  });
 });
