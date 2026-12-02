@@ -4,6 +4,8 @@ import { useScrollRestoration } from "@/hooks/useScrollRestoration";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useQueryClient } from "@tanstack/react-query";
 import { deleteOrderById, afterOrderDeleted } from "@/services/orders";
+import { SwipeableOrderCard } from "@/components/orders/SwipeableOrderCard";
+import { OrderDeleteConfirm } from "@/components/orders/OrderDeleteConfirm";
 import {
   Sheet, SheetContent, SheetHeader as SheetHeaderPrimitive,
   SheetTitle as SheetTitlePrimitive, SheetDescription as SheetDescriptionPrimitive,
@@ -409,6 +411,8 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
   const [packagingSheetUrl, setPackagingSheetUrl] = useState<string | null>(null);
   const [exportingPackaging, setExportingPackaging] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState<AdminOrder | null>(null);
+  /** Mobile card currently swiped open (only one at a time). */
+  const [swipedOrderId, setSwipedOrderId] = useState<string | null>(null);
   const [approvingIds, setApprovingIds] = useState<Set<string>>(new Set());
 
   // ── URL-persisted filter state (survives tab discards & reloads) ──────────
@@ -1261,6 +1265,15 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
     return result;
   }, [adminOrders, statusFilter, searchQuery, sortField, sortAsc]);
 
+  // A swiped-open card closes when the filter or search changes, or the page scrolls.
+  useEffect(() => { setSwipedOrderId(null); }, [statusFilter, searchQuery]);
+  useEffect(() => {
+    if (!swipedOrderId) return;
+    const close = () => setSwipedOrderId(null);
+    window.addEventListener("scroll", close, { passive: true, capture: true });
+    return () => window.removeEventListener("scroll", close, { capture: true });
+  }, [swipedOrderId]);
+
   const receivedCount = adminOrders.filter((o) => o.status === "received").length;
   const packagingBadge = adminOrders.filter((o) => o.status === "packaging").length;
 
@@ -1677,10 +1690,15 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
                   ) : (
                     <div className="space-y-2.5">
                       {filteredOrders.map((order) => (
-                        <div
+                        <SwipeableOrderCard
                           key={order.id}
-                          onClick={() => setSelectedOrder(order)}
-                          className="bg-card border border-border rounded-xl p-4 cursor-pointer transition-all active:scale-[0.98] active:bg-muted/20"
+                          open={swipedOrderId === order.id}
+                          onOpenChange={(o) => setSwipedOrderId(o ? order.id : null)}
+                          onOpenOrder={() => setSelectedOrder(order)}
+                          onDelete={() => setOrderToDelete(order)}
+                        >
+                        <div
+                          className="bg-card border border-border rounded-xl p-4 cursor-pointer transition-colors active:bg-muted/20"
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div className="flex-1 min-w-0">
@@ -1729,6 +1747,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
                             </div>
                           )}
                         </div>
+                        </SwipeableOrderCard>
                       ))}
                     </div>
                   )}
@@ -2584,6 +2603,14 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
                   </Button>
                 </div>
               )}
+
+              <Button
+                variant="outline"
+                className="w-full min-h-12 gap-2 text-destructive hover:text-destructive"
+                onClick={() => setOrderToDelete(selectedOrder)}
+              >
+                <Trash2 className="w-4 h-4" /> Supprimer la commande
+              </Button>
             </div>
             );
           })()}
@@ -2902,6 +2929,16 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
                     </Button>
                   </div>
                 )}
+
+                <div className="flex justify-end pt-2">
+                  <Button
+                    variant="outline"
+                    className="gap-2 text-destructive hover:text-destructive"
+                    onClick={() => setOrderToDelete(selectedOrder)}
+                  >
+                    <Trash2 className="w-4 h-4" /> Supprimer la commande
+                  </Button>
+                </div>
               </div>
               );
             })()}
@@ -3029,27 +3066,14 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
         </DialogContent>
       </Dialog>
 
-      {/* ── Delete order confirmation ── */}
-      <AlertDialog open={!!orderToDelete} onOpenChange={(open) => { if (!open) setOrderToDelete(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Supprimer la commande ?</AlertDialogTitle>
-            <AlertDialogDescription>
-              La commande #{orderToDelete?.id.slice(0, 8).toUpperCase()} de {orderToDelete?.client_name ?? "ce client"} sera définitivement supprimée. Cette action est irréversible.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deletingOrder}>Annuler</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              disabled={deletingOrder}
-              onClick={() => void deleteOrder()}
-            >
-              {deletingOrder ? "Suppression…" : "Supprimer"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {/* ── Delete order confirmation (bottom sheet on phones) ── */}
+      <OrderDeleteConfirm
+        order={orderToDelete}
+        mobile={isMobile}
+        deleting={deletingOrder}
+        onCancel={() => setOrderToDelete(null)}
+        onConfirm={() => void deleteOrder()}
+      />
 
       {/* ── Add client dialog ── */}
       <AddClientDialog
