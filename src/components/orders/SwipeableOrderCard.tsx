@@ -8,6 +8,8 @@ export const ACTION_WIDTH = 88;
 export const OPEN_THRESHOLD = 60;
 /** Movement before the gesture locks to horizontal or vertical (px). */
 const LOCK_DISTANCE = 8;
+/** A click this soon after a swipe ends is the finger lifting, not a tap (ms). */
+const CLICK_SWALLOW_MS = 500;
 
 interface SwipeableOrderCardProps {
   /** Controlled by the parent so that only one card is open at a time. */
@@ -37,6 +39,7 @@ export function SwipeableOrderCard({
   const start = useRef<{ x: number; y: number } | null>(null);
   const axis = useRef<"x" | "y" | null>(null);
   const dragged = useRef(false);
+  const dragEndedAt = useRef(0);
   const [dragX, setDragX] = useState<number | null>(null);
 
   const base = open ? -ACTION_WIDTH : 0;
@@ -64,6 +67,7 @@ export function SwipeableOrderCard({
   };
 
   const onTouchEnd = () => {
+    if (dragged.current) dragEndedAt.current = Date.now();
     if (dragged.current && dragX !== null) {
       const shouldOpen = dragX < -OPEN_THRESHOLD;
       if (shouldOpen !== open) onOpenChange(shouldOpen);
@@ -75,8 +79,9 @@ export function SwipeableOrderCard({
 
   const onClick = () => {
     if (dragged.current) {
-      dragged.current = false; // swallow the click that ends a swipe
-      return;
+      dragged.current = false;
+      // Swallow only the click that ends a swipe, not a later click (mouse, hybrid touch laptop).
+      if (Date.now() - dragEndedAt.current < CLICK_SWALLOW_MS) return;
     }
     if (open) {
       onOpenChange(false);

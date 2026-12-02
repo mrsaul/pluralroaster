@@ -58,6 +58,19 @@ describe("SwipeableOrderCard", () => {
     expect(props.onOpenOrder).not.toHaveBeenCalled();
   });
 
+  it("a click long after a swipe opens the order", () => {
+    vi.useFakeTimers();
+    try {
+      const { props, card } = setup();
+      swipe(card, [300, 100], [220, 100]);
+      vi.advanceTimersByTime(1000);
+      fireEvent.click(card);
+      expect(props.onOpenOrder).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("tap on an open card closes it without opening the order", () => {
     const { props, card } = setup(true);
     fireEvent.click(card);
