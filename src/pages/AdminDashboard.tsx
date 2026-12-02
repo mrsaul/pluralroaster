@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useUrlState, useUrlBoolState } from "@/hooks/useUrlState";
 import { useScrollRestoration } from "@/hooks/useScrollRestoration";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { useQueryClient } from "@tanstack/react-query";
+import { deleteOrderById, afterOrderDeleted } from "@/services/orders";
 import {
   Sheet, SheetContent, SheetHeader as SheetHeaderPrimitive,
   SheetTitle as SheetTitlePrimitive, SheetDescription as SheetDescriptionPrimitive,
@@ -150,6 +152,8 @@ type AdminOrder = {
   free_delivery: boolean;
   status: OrderStatus;
   sellsy_id: string | null;
+  /** Sellsy invoice linked to this order (set when approved); deleting the order leaves it in Sellsy. */
+  sellsy_invoice_id: string | null;
   created_at: string;
   notes: string | null;
   is_roasted: boolean;
@@ -385,6 +389,7 @@ function loadAdminSection(): AdminSection {
 
 export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
   const isMobile = useIsMobile();
+  const queryClient = useQueryClient();
   const [activeSection, setActiveSectionRaw] = useState<AdminSection>(() => loadAdminSection());
 
   const setActiveSection = useCallback((section: AdminSection) => {
@@ -467,7 +472,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
       const { data, error } = await supabase
         .from("orders")
         .select(`
-          id, user_id, company_id, delivery_date, total_kg, total_price, status, sellsy_id, created_at,
+          id, user_id, company_id, delivery_date, total_kg, total_price, status, sellsy_id, sellsy_invoice_id, created_at,
           is_roasted, is_packed, is_labeled, invoicing_status, last_invoice_sync, notes, client_name, discount_percent, pricing_rules, client_snapshot,
           order_items ( ${ADMIN_ORDER_ITEM_COLUMNS} ),
           companies ( name, email, free_delivery )
@@ -528,6 +533,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
           free_delivery: o.companies ? o.companies.free_delivery === true : contact?.freeDelivery === true,
           status: normalizeOrderStatus(o.status),
           sellsy_id: o.sellsy_id,
+          sellsy_invoice_id: o.sellsy_invoice_id ?? null,
           created_at: o.created_at,
           notes: o.notes ?? null,
           is_roasted: Boolean(o.is_roasted),
@@ -1023,24 +1029,20 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
     }
   };
 
-  /* ── Delete order ── */
+  /* ── Delete order: one all-or-nothing request (FKs + stock trigger do the rest) ── */
   const deleteOrder = async () => {
     if (!orderToDelete) return;
     setDeletingOrder(true);
     try {
       const id = orderToDelete.id;
-      // Clear all FK references before deleting the order row
-      await supabase.from("order_items").delete().eq("order_id", id);
-      await supabase.from("order_status_history").delete().eq("order_id", id);
-      await supabase.from("roasted_stock_history").delete().eq("order_id", id);
-      // shopify_orders references orders via synced_to_order_id — null it out (don't delete the Shopify record)
-      await supabase.from("shopify_orders").update({ synced_to_order_id: null }).eq("synced_to_order_id", id);
-      // orders that were re-ordered from this one — detach the back-reference
-      await supabase.from("orders").update({ reordered_from: null }).eq("reordered_from", id);
-      // Now safe to delete the order itself
-      const { error } = await supabase.from("orders").delete().eq("id", id);
-      if (error) throw error;
-      setAdminOrders((prev) => prev.filter((o) => o.id !== id));
+      await deleteOrderById(id);
+      const next = afterOrderDeleted(adminOrders, selectedOrder?.id ?? null, id);
+      setAdminOrders(next.orders);
+      if (next.selectedId === null && selectedOrder) setSelectedOrder(null);
+      // A bagged, undelivered order gives its coffee back: refresh stock and roasting needs.
+      for (const key of ["stock", "roasting-inputs", "roasting-lines"]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
       toast({ title: "Commande supprimée" });
       setOrderToDelete(null);
     } catch (err) {
