@@ -4,7 +4,7 @@ import { useScrollRestoration } from "@/hooks/useScrollRestoration";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useQueryClient } from "@tanstack/react-query";
 import { deleteOrderById, afterOrderDeleted } from "@/services/orders";
-import { SwipeableOrderCard } from "@/components/orders/SwipeableOrderCard";
+import { SwipeableOrderCard, cardTapAction } from "@/components/orders/SwipeableOrderCard";
 import { OrderDeleteConfirm } from "@/components/orders/OrderDeleteConfirm";
 import {
   Sheet, SheetContent, SheetHeader as SheetHeaderPrimitive,
@@ -1040,9 +1040,9 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
     try {
       const id = orderToDelete.id;
       await deleteOrderById(id);
-      const next = afterOrderDeleted(adminOrders, selectedOrder?.id ?? null, id);
-      setAdminOrders(next.orders);
-      if (next.selectedId === null && selectedOrder) setSelectedOrder(null);
+      // Functional updates: the list may have changed during the request (realtime, approvals).
+      setAdminOrders((prev) => afterOrderDeleted(prev, null, id).orders);
+      setSelectedOrder((prev) => (prev?.id === id ? null : prev));
       // A bagged, undelivered order gives its coffee back: refresh stock and roasting needs.
       for (const key of ["stock", "roasting-inputs", "roasting-lines"]) {
         void queryClient.invalidateQueries({ queryKey: [key] });
@@ -1694,7 +1694,10 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
                           key={order.id}
                           open={swipedOrderId === order.id}
                           onOpenChange={(o) => setSwipedOrderId(o ? order.id : null)}
-                          onOpenOrder={() => setSelectedOrder(order)}
+                          onOpenOrder={() => {
+                            if (cardTapAction(swipedOrderId, order.id) === "close-open-card") setSwipedOrderId(null);
+                            else setSelectedOrder(order);
+                          }}
                           onDelete={() => setOrderToDelete(order)}
                         >
                         <div

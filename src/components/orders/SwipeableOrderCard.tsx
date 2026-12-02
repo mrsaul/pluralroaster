@@ -11,6 +11,14 @@ const LOCK_DISTANCE = 8;
 /** A click this soon after a swipe ends is the finger lifting, not a tap (ms). */
 const CLICK_SWALLOW_MS = 500;
 
+/**
+ * What a tap on a closed card does: with another card swiped open, the tap only
+ * closes that card (iOS Mail behaviour); otherwise it opens the tapped order.
+ */
+export function cardTapAction(openCardId: string | null, tappedId: string): "open-order" | "close-open-card" {
+  return openCardId !== null && openCardId !== tappedId ? "close-open-card" : "open-order";
+}
+
 interface SwipeableOrderCardProps {
   /** Controlled by the parent so that only one card is open at a time. */
   open: boolean;
@@ -41,6 +49,8 @@ export function SwipeableOrderCard({
   const dragged = useRef(false);
   const dragEndedAt = useRef(0);
   const [dragX, setDragX] = useState<number | null>(null);
+  // Latest drag position: touchend can run before React re-renders after the last touchmove.
+  const dragXRef = useRef<number | null>(null);
 
   const base = open ? -ACTION_WIDTH : 0;
   const offset = dragX ?? base;
@@ -63,18 +73,32 @@ export function SwipeableOrderCard({
     }
     if (axis.current === "y") return;
     dragged.current = true;
-    setDragX(Math.max(-ACTION_WIDTH, Math.min(0, base + dx)));
+    const next = Math.max(-ACTION_WIDTH, Math.min(0, base + dx));
+    dragXRef.current = next;
+    setDragX(next);
+  };
+
+  const resetGesture = () => {
+    setDragX(null);
+    dragXRef.current = null;
+    start.current = null;
+    axis.current = null;
   };
 
   const onTouchEnd = () => {
+    const finalX = dragXRef.current;
     if (dragged.current) dragEndedAt.current = Date.now();
-    if (dragged.current && dragX !== null) {
-      const shouldOpen = dragX < -OPEN_THRESHOLD;
+    if (dragged.current && finalX !== null) {
+      const shouldOpen = finalX < -OPEN_THRESHOLD;
       if (shouldOpen !== open) onOpenChange(shouldOpen);
     }
-    setDragX(null);
-    start.current = null;
-    axis.current = null;
+    resetGesture();
+  };
+
+  // A touch the system cancelled (edge gesture, incoming call) springs back unchanged.
+  const onTouchCancel = () => {
+    dragged.current = false;
+    resetGesture();
   };
 
   const onClick = () => {
@@ -112,14 +136,14 @@ export function SwipeableOrderCard({
         data-testid="swipeable-order-card"
         className="relative z-10"
         style={{
-          touchAction: "pan-y",
+          touchAction: "pan-y pinch-zoom",
           transform: `translateX(${offset}px)`,
           transition: dragX === null ? "transform 200ms ease" : "none",
         }}
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
-        onTouchCancel={onTouchEnd}
+        onTouchCancel={onTouchCancel}
         onClick={onClick}
       >
         {children}

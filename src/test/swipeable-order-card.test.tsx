@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
-import { SwipeableOrderCard } from "@/components/orders/SwipeableOrderCard";
+import { render, screen, fireEvent, act } from "@testing-library/react";
+import { SwipeableOrderCard, cardTapAction } from "@/components/orders/SwipeableOrderCard";
 
 function setup(open = false, child: React.ReactNode = <p>Café X</p>) {
   const props = {
@@ -37,6 +37,25 @@ describe("SwipeableOrderCard", () => {
     const { props, card } = setup();
     swipe(card, [300, 100], [290, 200]);
     expect(props.onOpenChange).not.toHaveBeenCalledWith(true);
+  });
+
+  it("a fast flick whose last move and lift arrive before a re-render still opens", () => {
+    const { props, card } = setup();
+    fireEvent.touchStart(card, { touches: [{ clientX: 300, clientY: 100 }] });
+    act(() => {
+      fireEvent.touchMove(card, { touches: [{ clientX: 220, clientY: 100 }] });
+      fireEvent.touchEnd(card, { changedTouches: [{ clientX: 220, clientY: 100 }] });
+    });
+    expect(props.onOpenChange).toHaveBeenCalledWith(true);
+  });
+
+  it("a cancelled touch springs back without opening", () => {
+    const { props, card } = setup();
+    fireEvent.touchStart(card, { touches: [{ clientX: 300, clientY: 100 }] });
+    fireEvent.touchMove(card, { touches: [{ clientX: 200, clientY: 100 }] });
+    fireEvent.touchCancel(card, { changedTouches: [{ clientX: 200, clientY: 100 }] });
+    expect(props.onOpenChange).not.toHaveBeenCalledWith(true);
+    expect(card.style.transform).toBe("translateX(0px)");
   });
 
   it("swipe right does not open", () => {
@@ -104,6 +123,15 @@ describe("SwipeableOrderCard", () => {
 
   it("lets the page scroll vertically", () => {
     const { card } = setup();
-    expect(card.style.touchAction).toBe("pan-y");
+    expect(card.style.touchAction).toBe("pan-y pinch-zoom");
+  });
+});
+
+describe("cardTapAction", () => {
+  it("opens the tapped order when no card is open", () => {
+    expect(cardTapAction(null, "b")).toBe("open-order");
+  });
+  it("only closes the open card when another card is tapped", () => {
+    expect(cardTapAction("a", "b")).toBe("close-open-card");
   });
 });
