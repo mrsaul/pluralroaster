@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, forwardRef, useImperativeHandle } from "react";
+import type { RefreshHandle } from "@/lib/sectionRefresh";
 import { format, parseISO, isAfter, startOfDay } from "date-fns";
 import { fr } from "date-fns/locale";
 import { Plus, Trash2, Star } from "lucide-react";
@@ -14,7 +15,7 @@ type DeliveryDate = {
   is_default: boolean;
 };
 
-export function DeliveryDatesManager() {
+export const DeliveryDatesManager = forwardRef<RefreshHandle>(function DeliveryDatesManager(_props, ref) {
   const { toast } = useToast();
   const [dates, setDates] = useState<DeliveryDate[]>([]);
   const [loading, setLoading] = useState(true);
@@ -35,6 +36,20 @@ export function DeliveryDatesManager() {
   }
 
   useEffect(() => { void load(); }, []);
+
+  // Actualiser: reload quietly (no loading state, no own toast); keep the dates on failure.
+  useImperativeHandle(ref, () => ({
+    refresh: async () => {
+      const { data, error } = await supabase
+        .from("delivery_dates")
+        .select("id, date, is_default")
+        .order("date", { ascending: true });
+      if (error) return false;
+      setDates(data ?? []);
+      setLoading(false);
+      return true;
+    },
+  }), []);
 
   async function addDate() {
     if (!newDate) return;
@@ -191,4 +206,4 @@ export function DeliveryDatesManager() {
       )}
     </div>
   );
-}
+});

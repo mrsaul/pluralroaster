@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, forwardRef, useImperativeHandle } from "react";
+import type { RefreshHandle } from "@/lib/sectionRefresh";
 import {
   Users, UserPlus, RefreshCw, MoreHorizontal,
   Shield, Flame, Package, ShieldCheck, Mail,
@@ -82,7 +83,7 @@ const STATUS_STYLES: Record<string, string> = {
   disabled: "bg-destructive/10 text-destructive",
 };
 
-export function UserManagementView() {
+export const UserManagementView = forwardRef<RefreshHandle>(function UserManagementView(_props, ref) {
   const [users, setUsers] = useState<ManagedUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -142,6 +143,21 @@ export function UserManagementView() {
   }, [toast]);
 
   useEffect(() => { void loadUsers(); void loadCafes(); }, [loadUsers, loadCafes]);
+
+  // Actualiser: reload users and cafés quietly (no loading state, no own toast); keep both on failure.
+  useImperativeHandle(ref, () => ({
+    refresh: async () => {
+      const [u, c] = await Promise.all([
+        supabase.functions.invoke("invite-user", { body: { action: "list" } }),
+        supabase.functions.invoke("invite-user", { body: { action: "list-cafes" } }),
+      ]);
+      const usersOk = !u.error && u.data?.success === true;
+      const cafesOk = !c.error && c.data?.success === true;
+      if (usersOk) setUsers(u.data.users ?? []);
+      if (cafesOk) setCafes(c.data.cafes ?? []);
+      return usersOk && cafesOk;
+    },
+  }), []);
 
   const handleInvite = async () => {
     if (!inviteEmail.trim()) return;
@@ -710,4 +726,4 @@ export function UserManagementView() {
       </AlertDialog>
     </section>
   );
-}
+});

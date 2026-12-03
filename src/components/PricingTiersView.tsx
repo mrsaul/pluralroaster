@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, forwardRef, useImperativeHandle } from "react";
+import type { RefreshHandle } from "@/lib/sectionRefresh";
 import { Plus, Pencil, Trash2, Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/components/ui/use-toast";
@@ -64,7 +65,7 @@ const tierSummary = (tier: PricingTier): string => {
 
 const NO_STEP_ERROR = "Le seuil (kg) et la remise au-delà vont ensemble : renseignez les deux, ou laissez-les vides.";
 
-export function PricingTiersView() {
+export const PricingTiersView = forwardRef<RefreshHandle>(function PricingTiersView(_props, ref) {
   const { toast } = useToast();
   const [tiers, setTiers] = useState<PricingTier[]>([]);
   const [loading, setLoading] = useState(true);
@@ -133,6 +134,16 @@ export function PricingTiersView() {
   }, [toast]);
 
   useEffect(() => { void loadTiers(); }, [loadTiers]);
+
+  // Actualiser: reload quietly (no loading state, no own toast); keep the rows on failure.
+  useImperativeHandle(ref, () => ({
+    refresh: async () => {
+      const { data, error } = await supabase.from("pricing_tiers").select("*").order("name");
+      if (error) return false;
+      setTiers((data ?? []) as PricingTier[]);
+      return true;
+    },
+  }), []);
 
   const resetForm = () => { setStepError(null); setRateError(null); discardDraft(); };
 
@@ -426,4 +437,4 @@ export function PricingTiersView() {
       </AlertDialog>
     </section>
   );
-}
+});

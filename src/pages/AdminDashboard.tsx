@@ -2318,16 +2318,16 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
             )}
 
             {/* ═══════════ DELIVERY DATES ═══════════ */}
-            {activeSection === "delivery" && <DeliveryDatesManager />}
+            {activeSection === "delivery" && <DeliveryDatesManager ref={deliveryRef} />}
 
             {/* ═══════════ PRICING ═══════════ */}
-            {activeSection === "pricing" && <PricingTiersView />}
+            {activeSection === "pricing" && <PricingTiersView ref={tiersRef} />}
 
             {/* ═══════════ STOCK ═══════════ */}
             {activeSection === "stock" && <StockView />}
 
             {/* ═══════════ TEAM ═══════════ */}
-            {activeSection === "team" && <UserManagementView />}
+            {activeSection === "team" && <UserManagementView ref={teamRef} />}
 
             {/* ═══════════ PROFILE ═══════════ */}
             {activeSection === "profile" && <ProfileSettingsView />}
