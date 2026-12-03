@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import CheckoutPage from "@/pages/CheckoutPage";
 import { CartBar } from "@/components/CartBar";
@@ -27,6 +27,17 @@ function renderCheckout(kg: number, rules?: TierRules, onConfirm = vi.fn().mockR
   );
   return onConfirm;
 }
+
+
+// The fixtures use a 2026-12-01 delivery date and CheckoutPage drops past dates:
+// freeze "today" before it so these tests don't expire. Only Date is faked; timers stay real.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-11-15T10:00:00"));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("client terms and nudge at checkout", () => {
   it("shows terms, reached nudge, and per-line rates in the snapshot", async () => {
