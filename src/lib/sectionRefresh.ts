@@ -33,3 +33,11 @@ export async function runRefresh(
   );
   return results.every(Boolean);
 }
+
+/** React-query keys Stock reloads; "stock-history" also matches ["stock-history", id] (prefix). */
+export const stockKeys: readonly string[] = ["stock", "roasting-inputs", "roasting-lines", "stock-history"];
+
+/** Outcome of a silent load from its error value: any error is a failure. */
+export function silentResult(error: unknown): boolean {
+  return error === null || error === undefined;
+}

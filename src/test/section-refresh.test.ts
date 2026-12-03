@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, type Mock } from "vitest";
 import { sectionRefreshTargets, runRefresh, type RefreshTarget } from "@/lib/sectionRefresh";
 
 describe("sectionRefreshTargets", () => {
@@ -27,12 +27,14 @@ describe("sectionRefreshTargets", () => {
   });
 });
 
-function runners(over: Partial<Record<RefreshTarget, () => Promise<boolean>>> = {}) {
-  const ok = () => vi.fn(async () => true);
+type Runner = Mock<() => Promise<boolean>>;
+
+function runners(over: Partial<Record<RefreshTarget, Runner>> = {}): Record<RefreshTarget, Runner> {
+  const ok = (): Runner => vi.fn(async () => true);
   return {
     orders: ok(), clients: ok(), products: ok(), stock: ok(), tiers: ok(), delivery: ok(), team: ok(),
     ...over,
-  } as Record<RefreshTarget, ReturnType<typeof vi.fn>>;
+  };
 }
 
 describe("runRefresh", () => {
@@ -46,12 +48,12 @@ describe("runRefresh", () => {
   });
 
   it("returns false when any target returns false", async () => {
-    const run = runners({ clients: vi.fn(async () => false) });
+    const run = runners({ clients: vi.fn(async () => false) as Runner });
     expect(await runRefresh(["orders", "clients"], run)).toBe(false);
   });
 
   it("returns false when a target throws", async () => {
-    const run = runners({ orders: vi.fn(async () => { throw new Error("x"); }) });
+    const run = runners({ orders: vi.fn(async (): Promise<boolean> => { throw new Error("x"); }) as Runner });
     expect(await runRefresh(["orders", "clients"], run)).toBe(false);
   });
 });

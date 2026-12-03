@@ -3,6 +3,8 @@ import { useUrlState, useUrlBoolState } from "@/hooks/useUrlState";
 import { useScrollRestoration } from "@/hooks/useScrollRestoration";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useQueryClient } from "@tanstack/react-query";
+import { RefreshButton } from "@/components/RefreshButton";
+import { sectionRefreshTargets, runRefresh, stockKeys, type RefreshHandle } from "@/lib/sectionRefresh";
 import { deleteOrderById, afterOrderDeleted } from "@/services/orders";
 import { SwipeableOrderCard, cardTapAction } from "@/components/orders/SwipeableOrderCard";
 import { OrderDeleteConfirm } from "@/components/orders/OrderDeleteConfirm";
@@ -470,8 +472,10 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
   useEffect(() => { toastRef.current = toast; });
 
   /* ── Load orders ── */
-  const loadOrders = useCallback(async () => {
-    setLoadingOrders(true);
+  const loadOrders = useCallback(async (opts?: { silent?: boolean }): Promise<boolean> => {
+    // Silent (Actualiser): no loading flag so the list stays on screen, no toast of its own.
+    const silent = opts?.silent === true;
+    if (!silent) setLoadingOrders(true);
     try {
       const { data, error } = await supabase
         .from("orders")
@@ -569,10 +573,14 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
         }
       }
       setSellsyVariantMap(vMap);
+      return true;
     } catch (err) {
-      toastRef.current({ title: "Impossible de charger les commandes", description: err instanceof Error ? err.message : (err as any)?.message ?? String(err), variant: "destructive" });
+      if (!silent) {
+        toastRef.current({ title: "Impossible de charger les commandes", description: err instanceof Error ? err.message : (err as any)?.message ?? String(err), variant: "destructive" });
+      }
+      return false;
     } finally {
-      setLoadingOrders(false);
+      if (!silent) setLoadingOrders(false);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // stable — toast accessed via ref
@@ -939,9 +947,12 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
    };
 
   /* ── Load clients ── */
-  const loadClients = async () => {
-    setLoadingClients(true);
-    setClientError(null);
+  const loadClients = async (opts?: { silent?: boolean }): Promise<boolean> => {
+    const silent = opts?.silent === true;
+    if (!silent) {
+      setLoadingClients(true);
+      setClientError(null);
+    }
     try {
       const { data, error } = await supabase
         .from("companies")
@@ -951,10 +962,13 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
 
       const mapped: AppClient[] = ((data ?? []) as any[]).map(companyRowToAppClient);
       setClients(mapped);
+      return true;
     } catch (err) {
-      setClientError(err instanceof Error ? err.message : String(err));
+      // Silent failures keep the current list; the Actualiser button reports them.
+      if (!silent) setClientError(err instanceof Error ? err.message : String(err));
+      return false;
     } finally {
-      setLoadingClients(false);
+      if (!silent) setLoadingClients(false);
     }
   };
 
@@ -1057,9 +1071,12 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
   };
 
   /* ── Load products ── */
-  const loadProducts = async () => {
-    setLoadingProducts(true);
-    setProductError(null);
+  const loadProducts = async (opts?: { silent?: boolean }): Promise<boolean> => {
+    const silent = opts?.silent === true;
+    if (!silent) {
+      setLoadingProducts(true);
+      setProductError(null);
+    }
     try {
       const { data, error } = await supabase
         .from("products")
@@ -1067,11 +1084,39 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
         .order("name", { ascending: true });
       if (error) throw new Error(error.message);
       setProducts((data as AdminProductRow[]) ?? []);
+      return true;
     } catch (err) {
-      setProductError(err instanceof Error ? err.message : String(err));
+      if (!silent) setProductError(err instanceof Error ? err.message : String(err));
+      return false;
     } finally {
-      setLoadingProducts(false);
+      if (!silent) setLoadingProducts(false);
     }
+  };
+
+  /* ── Actualiser: reload exactly what the active section shows ── */
+  const tiersRef = useRef<RefreshHandle>(null);
+  const deliveryRef = useRef<RefreshHandle>(null);
+  const teamRef = useRef<RefreshHandle>(null);
+  const [lastRefreshed, setLastRefreshed] = useState<Partial<Record<AdminSection, Date>>>({});
+
+  const refreshSection = async (): Promise<boolean> => {
+    const section = activeSection;
+    const targets = sectionRefreshTargets(section);
+    if (!targets) return true;
+    const ok = await runRefresh(targets, {
+      orders: () => loadOrders({ silent: true }),
+      clients: () => loadClients({ silent: true }),
+      products: () => loadProducts({ silent: true }),
+      stock: async () => {
+        await Promise.all(stockKeys.map((k) => queryClient.invalidateQueries({ queryKey: [k] })));
+        return true;
+      },
+      tiers: () => tiersRef.current?.refresh() ?? Promise.resolve(true),
+      delivery: () => deliveryRef.current?.refresh() ?? Promise.resolve(true),
+      team: () => teamRef.current?.refresh() ?? Promise.resolve(true),
+    });
+    if (ok) setLastRefreshed((prev) => ({ ...prev, [section]: new Date() }));
+    return ok;
   };
 
   const loadLatestProductSync = async () => {
@@ -1545,16 +1590,10 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
                   )}
                 </div>
               </div>
-              {activeSection === "orders" && (
+              {sectionRefreshTargets(activeSection) && (
                 <div className="flex items-center gap-1.5 flex-shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => void loadOrders()}
-                    className="w-9 h-9 flex items-center justify-center rounded-xl text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                    aria-label="Actualiser"
-                  >
-                    <RefreshCw className="w-4 h-4" />
-                  </button>
+                  <RefreshButton variant="icon" onRefresh={refreshSection} />
+                  {activeSection === "orders" && (
                   <button
                     type="button"
                     onClick={() => setShowCreateOrder(true)}
@@ -1563,6 +1602,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
                   >
                     <Plus className="w-4 h-4" />
                   </button>
+                  )}
                 </div>
               )}
             </div>
@@ -1570,6 +1610,21 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
 
           <div className="p-4 lg:p-8">
           <div className="max-w-6xl mx-auto">
+
+            {/* Desktop "Actualiser" for every section but Commandes (its button sits in its toolbar) */}
+            {activeSection !== "orders" && sectionRefreshTargets(activeSection) && (
+              <div className="hidden lg:flex justify-end mb-4">
+                <RefreshButton
+                  variant="full"
+                  onRefresh={refreshSection}
+                  lastUpdated={
+                    (sectionRefreshTargets(activeSection) ?? []).includes("orders")
+                      ? dataLastUpdated
+                      : lastRefreshed[activeSection] ?? null
+                  }
+                />
+              </div>
+            )}
 
             {/* ═══════════ ORDERS ═══════════ */}
             {activeSection === "orders" && (
@@ -1639,15 +1694,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
                     <Button size="sm" className="gap-2" onClick={() => setShowCreateOrder(true)}>
                       <Plus className="w-4 h-4" /> New Order
                     </Button>
-                    <Button variant="outline" size="sm" onClick={() => void loadOrders()} className="gap-2">
-                      <RefreshCw className="w-4 h-4" />
-                      Actualiser
-                      {dataLastUpdated && (
-                        <span className="text-[10px] text-muted-foreground font-normal ml-1">
-                          {formatDistanceToNow(dataLastUpdated, { addSuffix: true, locale: fr })}
-                        </span>
-                      )}
-                    </Button>
+                    <RefreshButton variant="full" onRefresh={refreshSection} lastUpdated={dataLastUpdated} />
                     {receivedCount > 0 && (
                       <Button
                         size="sm"
