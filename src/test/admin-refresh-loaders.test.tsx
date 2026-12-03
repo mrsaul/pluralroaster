@@ -131,4 +131,32 @@ describe("Actualiser in the admin header", () => {
     expect(screen.queryByText("Chargement des commandes…")).toBeNull();
     expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Échec de l'actualisation" }));
   });
+
+  it("Équipe shows a single Actualiser besides the phone header", async () => {
+    renderAt("team");
+    await act(async () => {});
+    const outsideHeader = screen.queryAllByRole("button", { name: /Actualiser/ }).filter((b) => b.closest(".sticky") === null);
+    expect(outsideHeader).toHaveLength(1);
+  });
+
+  it("a failed Stock refresh reports the failure", async () => {
+    h.respond = (_t, n) => (n === 1 ? { data: [], error: null } : { data: null, error: { message: "network down" } });
+    renderAt("stock");
+    await act(async () => {});
+    await act(async () => { fireEvent.click(headerRefreshButtons()[0]); });
+    await act(async () => {});
+    expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Échec de l'actualisation" }));
+  });
+
+  it("a refresh still running in Commandes does not spin in the next section", async () => {
+    h.respond = (table, n) =>
+      table === "orders" && n === 2 ? (new Promise(() => {}) as never) : { data: [], error: null };
+    renderAt("orders");
+    await act(async () => {});
+    await act(async () => { fireEvent.click(headerRefreshButtons()[0]); });
+    expect((headerRefreshButtons()[0] as HTMLButtonElement).disabled).toBe(true);
+    const clientsNav = [...document.querySelectorAll("aside button")].find((b) => b.textContent?.trim().startsWith("Clients")) as HTMLElement;
+    await act(async () => { fireEvent.click(clientsNav); });
+    expect((headerRefreshButtons()[0] as HTMLButtonElement).disabled).toBe(false);
+  });
 });

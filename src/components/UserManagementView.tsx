@@ -361,9 +361,6 @@ export const UserManagementView = forwardRef<RefreshHandle>(function UserManagem
       <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
         <h2 className="text-lg font-medium text-foreground">Équipe</h2>
         <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={() => void loadUsers()} className="gap-2">
-            <RefreshCw className="w-4 h-4" /> Actualiser
-          </Button>
           <Button size="sm" className="gap-2" onClick={() => setInviteOpen(true)}>
             <UserPlus className="w-4 h-4" /> Inviter
           </Button>

@@ -1108,7 +1108,8 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
       clients: () => loadClients({ silent: true }),
       products: () => loadProducts({ silent: true }),
       stock: async () => {
-        await Promise.all(stockKeys.map((k) => queryClient.invalidateQueries({ queryKey: [k] })));
+        // throwOnError: otherwise react-query swallows refetch failures and the button can't report them.
+        await Promise.all(stockKeys.map((k) => queryClient.invalidateQueries({ queryKey: [k] }, { throwOnError: true })));
         return true;
       },
       tiers: () => tiersRef.current?.refresh() ?? Promise.resolve(true),
@@ -1592,7 +1593,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
               </div>
               {sectionRefreshTargets(activeSection) && (
                 <div className="flex items-center gap-1.5 flex-shrink-0">
-                  <RefreshButton variant="icon" onRefresh={refreshSection} />
+                  <RefreshButton key={activeSection} variant="icon" onRefresh={refreshSection} />
                   {activeSection === "orders" && (
                   <button
                     type="button"
@@ -1615,6 +1616,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
             {activeSection !== "orders" && sectionRefreshTargets(activeSection) && (
               <div className="hidden lg:flex justify-end mb-4">
                 <RefreshButton
+                  key={activeSection}
                   variant="full"
                   onRefresh={refreshSection}
                   lastUpdated={

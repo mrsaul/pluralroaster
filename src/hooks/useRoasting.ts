@@ -39,7 +39,8 @@ export function useRoastingNeeds() {
       inputs,
     );
   }, [inputs, lines]);
-  const error = (inputsQ.error ?? linesQ.error) as Error | null;
+  // A failed refetch keeps the last good data: only surface the error when there is nothing to show.
+  const error = needs ? null : ((inputsQ.error ?? linesQ.error) as Error | null);
   return { needs, inputs, error, isLoading: !needs && !error };
 }
 
