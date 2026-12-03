@@ -3,6 +3,7 @@ import { useUrlState, useUrlBoolState } from "@/hooks/useUrlState";
 import { useScrollRestoration } from "@/hooks/useScrollRestoration";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { orderAddOptions, orderAddItemRow, type OrderAddOption } from "@/lib/adminOrderLines";
+import { buildInvoiceSubject, INVOICE_SUBJECT_LAYOUT } from "@/lib/invoiceSubject";
 import { useQueryClient } from "@tanstack/react-query";
 import { RefreshButton } from "@/components/RefreshButton";
 import { sectionRefreshTargets, runRefresh, stockKeys, type RefreshHandle } from "@/lib/sectionRefresh";
@@ -634,7 +635,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
       body: {
         mode: "create-invoice",
         order_id: order.id,
-        subject: `Commande #${order.id.slice(0, 8).toUpperCase()}`,
+        subject: buildInvoiceSubject(order, INVOICE_SUBJECT_LAYOUT),
       },
     });
   }, []);
