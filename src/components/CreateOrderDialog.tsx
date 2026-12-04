@@ -559,9 +559,10 @@ export function CreateOrderDialog({ open, onOpenChange, clients, products, onCre
 
             {/* Add product dropdown */}
             {availableProducts.length > 0 && (
-              // Controlled and always empty: after a pick the box shows its placeholder again,
-              // so the same coffee can be picked twice (bulk kilos, then its 250 g bag).
-              <Select value="" onValueChange={(id) => {
+              // Remounted after each pick (key = number of lines): the box shows its placeholder
+              // again, so the same coffee can be picked twice (bulk, then its 250 g bag), and
+              // keyboard type-ahead can't keep adding lines from the same box.
+              <Select key={lineItems.length} onValueChange={(id) => {
                 const p = activeProducts.find((pr) => pr.id === id);
                 if (p) addProduct(p);
               }}>

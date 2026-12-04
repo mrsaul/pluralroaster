@@ -69,4 +69,15 @@ describe("Nouvelle commande: same coffee in bulk and in 250 g bags", () => {
     expect(sizes.some((t) => t.includes("Au kg (vrac)"))).toBe(true);
     expect(sizes.some((t) => t.includes("Sachet 250g"))).toBe(true);
   });
+
+  it("typing a letter on the add box adds only one line", async () => {
+    render(<CreateOrderDialog open onOpenChange={vi.fn()} clients={[client]} products={[mama]} onCreated={vi.fn()} />);
+    await act(async () => {});
+    const trigger = screen.getAllByRole("combobox").find((b) => b.textContent?.includes(ADD))!;
+    trigger.focus();
+    await act(async () => { fireEvent.keyDown(trigger, { key: "C" }); });
+    await act(async () => { fireEvent.keyDown(trigger, { key: "C" }); });
+    const lines = screen.getAllByRole("combobox").filter((b) => /Au kg|Sachet/.test(b.textContent ?? ""));
+    expect(lines).toHaveLength(1);
+  });
 });

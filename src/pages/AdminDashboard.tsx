@@ -1005,8 +1005,13 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
           .eq("company_id", keepId);
       }
 
-      // 3. Reassign any orders from the duplicate company's user to the kept company
-      // (orders are tied to user_id not company_id so they carry over automatically)
+      // 3. Move the duplicate's orders to the kept company (orders carry company_id since
+      // 2026-12-04; deleting the duplicate would otherwise leave them without a client)
+      const { error: ordersMoveErr } = await supabase
+        .from("orders")
+        .update({ company_id: keepId })
+        .eq("company_id", deleteId);
+      if (ordersMoveErr) throw ordersMoveErr;
 
       // 4. Delete duplicate contacts then duplicate company
       await supabase.from("contacts").delete().eq("company_id", deleteId);
