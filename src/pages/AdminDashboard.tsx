@@ -15,6 +15,7 @@ import {
   SheetTitle as SheetTitlePrimitive, SheetDescription as SheetDescriptionPrimitive,
 } from "@/components/ui/sheet";
 import { InvoicingView, type InvoicingOrder, type InvoicingStatus } from "@/components/InvoicingView";
+import { invoiceIdFromCreateResult, orderInvoiceId } from "@/lib/sellsyInvoiceId";
 import { PricingTiersView } from "@/components/PricingTiersView";
 import { DeliveryDatesManager } from "@/components/DeliveryDatesManager";
 import { UserManagementView } from "@/components/UserManagementView";
@@ -656,7 +657,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
           variant: "destructive",
         });
       } else {
-        const sellsyId = sellsyResult.sellsy_id ?? null;
+        const sellsyId = invoiceIdFromCreateResult(sellsyResult);
         const { error: updateErr } = await supabase
           .from("orders")
           .update({ sellsy_id: sellsyId })
@@ -669,7 +670,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
           });
         } else {
           setAdminOrders((prev) =>
-            prev.map((o) => o.id === order.id ? { ...o, sellsy_id: sellsyId } : o),
+            prev.map((o) => o.id === order.id ? { ...o, sellsy_id: sellsyId, sellsy_invoice_id: o.sellsy_invoice_id ?? sellsyId } : o),
           );
         }
       }
@@ -717,13 +718,13 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
           variant: "destructive",
         });
       } else {
-        const sellsyId = sellsyResult.sellsy_id ?? null;
+        const sellsyId = invoiceIdFromCreateResult(sellsyResult);
         await supabase.from("orders").update({
           sellsy_id: sellsyId,
           invoicing_status: "sent",
           last_invoice_sync: new Date().toISOString(),
         }).eq("id", orderId);
-        setAdminOrders((prev) => prev.map((o) => o.id === orderId ? { ...o, sellsy_id: sellsyId, invoicing_status: "sent" as InvoicingStatus, last_invoice_sync: new Date().toISOString() } : o));
+        setAdminOrders((prev) => prev.map((o) => o.id === orderId ? { ...o, sellsy_id: sellsyId, sellsy_invoice_id: o.sellsy_invoice_id ?? sellsyId, invoicing_status: "sent" as InvoicingStatus, last_invoice_sync: new Date().toISOString() } : o));
         toast({ title: "Facture envoyée à Sellsy", description: `ID facture : ${sellsyId ?? "—"}` });
       }
     } catch (err) {
@@ -1475,7 +1476,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
         total_kg: o.total_kg,
         total_price: o.total_price,
         status: o.status,
-        sellsy_id: o.sellsy_id,
+        sellsy_id: orderInvoiceId(o),
         invoicing_status: o.invoicing_status,
         last_invoice_sync: o.last_invoice_sync,
         has_sellsy_client_id: Boolean(client?.sellsy_client_id),
@@ -1946,8 +1947,8 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
                                       Valider
                                     </Button>
                                   )}
-                                  {order.sellsy_id && (
-                                    <span className="text-xs font-mono text-muted-foreground mr-1">{order.sellsy_id}</span>
+                                  {orderInvoiceId(order) && (
+                                    <span className="text-xs font-mono text-muted-foreground mr-1">{orderInvoiceId(order)}</span>
                                   )}
                                   <button
                                     type="button"
@@ -2376,7 +2377,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
           {selectedOrder && (() => {
             const isEditable = selectedOrder.status === "received";
             const canEdit = !["delivered"].includes(selectedOrder.status);
-            const hasSellsyWarning = canEdit && !isEditable && selectedOrder.sellsy_id;
+            const hasSellsyWarning = canEdit && !isEditable && orderInvoiceId(selectedOrder);
             // The Loberz service row is shown in the breakdown, not in the item list
             const detailItems = selectedOrder.items.filter((i) => i.kind !== "service");
             const hasDeliveryRow = selectedOrder.items.some((i) => i.kind === "service");
@@ -2705,7 +2706,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
             {selectedOrder && (() => {
               const isEditable = selectedOrder.status === "received";
               const canEdit = !["delivered"].includes(selectedOrder.status);
-              const hasSellsyWarning = canEdit && !isEditable && selectedOrder.sellsy_id;
+              const hasSellsyWarning = canEdit && !isEditable && orderInvoiceId(selectedOrder);
               // The Loberz service row is shown in the breakdown, not in the item list
               const detailItems = selectedOrder.items.filter((i) => i.kind !== "service");
               const hasDeliveryRow = selectedOrder.items.some((i) => i.kind === "service");

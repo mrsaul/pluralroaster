@@ -9,6 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/use-toast";
 import { useDraftPersistence } from "@/hooks/useDraftPersistence";
 import { DraftBanner } from "@/components/DraftBanner";
+import { orderInvoiceId } from "@/lib/sellsyInvoiceId";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from "@/components/ui/dialog";
@@ -90,6 +91,7 @@ type ClientOrder = {
   total_kg: number;
   total_price: number;
   sellsy_id: string | null;
+  sellsy_invoice_id: string | null;
   items: ClientOrderItem[];
 };
 
@@ -199,7 +201,7 @@ export function AdminClientDetail({ client, open, onOpenChange, onSaved }: Props
         // Step 2: build OR filter: company_id match OR user_id match
         let query = supabase
           .from("orders")
-          .select("id, created_at, delivery_date, status, total_kg, total_price, sellsy_id, order_items(id, product_name, product_sku, quantity, price_per_kg, size_label, kind)");
+          .select("id, created_at, delivery_date, status, total_kg, total_price, sellsy_id, sellsy_invoice_id, order_items(id, product_name, product_sku, quantity, price_per_kg, size_label, kind)");
 
         if (userIds.length > 0) {
           query = query.or(`company_id.eq.${client.id},user_id.in.(${userIds.join(",")})`);
@@ -226,6 +228,7 @@ export function AdminClientDetail({ client, open, onOpenChange, onSaved }: Props
             total_kg: Number(o.total_kg),
             total_price: Number(o.total_price),
             sellsy_id: o.sellsy_id ?? null,
+            sellsy_invoice_id: o.sellsy_invoice_id ?? null,
             // The Loberz service row is counted in total_price (HT incl. delivery), not listed as coffee
             items: (o.order_items ?? []).filter((i: any) => i.kind !== "service").map((i: any) => ({
               id: i.id,
@@ -516,8 +519,8 @@ export function AdminClientDetail({ client, open, onOpenChange, onSaved }: Props
                                 </span>
                               </div>
                             ))}
-                            {order.sellsy_id && (
-                              <p className="text-[10px] text-muted-foreground/60 pt-1">Sellsy #{order.sellsy_id}</p>
+                            {orderInvoiceId(order) && (
+                              <p className="text-[10px] text-muted-foreground/60 pt-1">Sellsy #{orderInvoiceId(order)}</p>
                             )}
                           </div>
                         )}
