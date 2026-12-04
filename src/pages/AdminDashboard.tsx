@@ -2618,7 +2618,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
                         {orderAddOptions(products, addVariants, selectedOrder.items).map((o) => (
                           <button
                             key={o.key}
-                            className="flex items-center justify-between gap-3 rounded-md px-3 py-2 text-sm hover:bg-muted transition-colors text-left"
+                            className="flex w-full min-w-0 items-center justify-between gap-3 rounded-md px-3 py-2 text-sm hover:bg-muted transition-colors text-left"
                             onClick={() => { void addProductToOrder(selectedOrder.id, o); setShowAddProduct(false); }}
                           >
                             <span className="min-w-0">
@@ -2947,7 +2947,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
                           {orderAddOptions(products, addVariants, selectedOrder.items).map((o) => (
                             <button
                               key={o.key}
-                              className="flex items-center justify-between gap-3 rounded-md px-3 py-2 text-sm hover:bg-muted transition-colors text-left"
+                              className="flex w-full min-w-0 items-center justify-between gap-3 rounded-md px-3 py-2 text-sm hover:bg-muted transition-colors text-left"
                               onClick={() => { void addProductToOrder(selectedOrder.id, o); setShowAddProduct(false); }}
                             >
                               <span className="min-w-0">
