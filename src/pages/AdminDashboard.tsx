@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useUrlState, useUrlBoolState } from "@/hooks/useUrlState";
 import { useScrollRestoration } from "@/hooks/useScrollRestoration";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { orderAddOptions, orderAddItemRow, type OrderAddOption } from "@/lib/adminOrderLines";
 import { useQueryClient } from "@tanstack/react-query";
 import { RefreshButton } from "@/components/RefreshButton";
 import { sectionRefreshTargets, runRefresh, stockKeys, type RefreshHandle } from "@/lib/sectionRefresh";
@@ -888,24 +889,32 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
     );
   }, [removeOrderItem, runOrderEdit]);
 
-  const addProductToOrder = useCallback(async (orderId: string, product: AdminProductRow) => {
-    const productName = product.custom_name || product.name;
+  /** Adds one bag (or 1 kg bulk) to an existing order, stored like a client order line. */
+  const addProductToOrder = useCallback(async (orderId: string, option: OrderAddOption) => {
     await runOrderEdit(
       orderId,
-      () => supabase.from("order_items").insert({
-        order_id: orderId,
-        product_id: product.id,
-        product_name: productName,
-        product_sku: product.sku,
-        price_per_kg: product.custom_price_per_kg ?? product.price_per_kg,
-        quantity: 1,
-      }),
+      () => supabase.from("order_items").insert(orderAddItemRow(orderId, option)),
       "Échec de l'ajout",
-      `${productName} added`,
+      option.bag ? `${option.label} — ${option.sizeLabel} ajouté` : `${option.label} added`,
     );
   }, [runOrderEdit]);
 
   const [showAddProduct, setShowAddProduct] = useState(false);
+  const [addVariants, setAddVariants] = useState<{ id: string; product_id: string; size_label: string; size_kg: number | null; price: number }[]>([]);
+  useEffect(() => {
+    if (!showAddProduct) return;
+    let cancelled = false;
+    void supabase
+      .from("product_variants")
+      .select("id, product_id, size_label, size_kg, price")
+      .eq("is_active", true)
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        if (error) { console.warn("[AdminDashboard] variant load failed:", error.message); return; }
+        setAddVariants(((data ?? []) as any[]).map((v) => ({ ...v, size_kg: v.size_kg == null ? null : Number(v.size_kg), price: Number(v.price) })));
+      });
+    return () => { cancelled = true; };
+  }, [showAddProduct]);
   const [showCreateOrder, setShowCreateOrder] = useState(false);
   const [showCreateProduct, setShowCreateProduct] = useState(false);
   const [productToDelete, setProductToDelete] = useState<AdminProductRow | null>(null);
@@ -2606,14 +2615,17 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
                         <button onClick={() => setShowAddProduct(false)} className="text-muted-foreground hover:text-foreground"><X className="w-4 h-4" /></button>
                       </div>
                       <div className="grid gap-1 max-h-48 overflow-y-auto">
-                        {products.filter((p) => p.is_active && p.kind !== "service" && !selectedOrder.items.some((i) => i.product_id === p.id)).map((p) => (
+                        {orderAddOptions(products, addVariants, selectedOrder.items).map((o) => (
                           <button
-                            key={p.id}
-                            className="flex items-center justify-between rounded-md px-3 py-2 text-sm hover:bg-muted transition-colors text-left"
-                            onClick={() => { void addProductToOrder(selectedOrder.id, p); setShowAddProduct(false); }}
+                            key={o.key}
+                            className="flex items-center justify-between gap-3 rounded-md px-3 py-2 text-sm hover:bg-muted transition-colors text-left"
+                            onClick={() => { void addProductToOrder(selectedOrder.id, o); setShowAddProduct(false); }}
                           >
-                            <span className="text-foreground">{p.custom_name || p.name}</span>
-                            <span className="text-xs text-muted-foreground tabular-nums">€{(p.custom_price_per_kg ?? p.price_per_kg).toFixed(2)}/kg</span>
+                            <span className="min-w-0">
+                              <span className="block text-foreground truncate">{o.label}</span>
+                              <span className="block text-xs text-muted-foreground">{o.sizeLabel}</span>
+                            </span>
+                            <span className="text-xs text-muted-foreground tabular-nums shrink-0">{o.priceLabel}</span>
                           </button>
                         ))}
                       </div>
@@ -2932,14 +2944,17 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
                           <button onClick={() => setShowAddProduct(false)} className="text-muted-foreground hover:text-foreground"><X className="w-4 h-4" /></button>
                         </div>
                         <div className="grid gap-1 max-h-48 overflow-y-auto">
-                          {products.filter((p) => p.is_active && p.kind !== "service" && !selectedOrder.items.some((i) => i.product_id === p.id)).map((p) => (
+                          {orderAddOptions(products, addVariants, selectedOrder.items).map((o) => (
                             <button
-                              key={p.id}
-                              className="flex items-center justify-between rounded-md px-3 py-2 text-sm hover:bg-muted transition-colors text-left"
-                              onClick={() => { void addProductToOrder(selectedOrder.id, p); setShowAddProduct(false); }}
+                              key={o.key}
+                              className="flex items-center justify-between gap-3 rounded-md px-3 py-2 text-sm hover:bg-muted transition-colors text-left"
+                              onClick={() => { void addProductToOrder(selectedOrder.id, o); setShowAddProduct(false); }}
                             >
-                              <span className="text-foreground">{p.custom_name || p.name}</span>
-                              <span className="text-xs text-muted-foreground tabular-nums">€{(p.custom_price_per_kg ?? p.price_per_kg).toFixed(2)}/kg</span>
+                              <span className="min-w-0">
+                                <span className="block text-foreground truncate">{o.label}</span>
+                                <span className="block text-xs text-muted-foreground">{o.sizeLabel}</span>
+                              </span>
+                              <span className="text-xs text-muted-foreground tabular-nums shrink-0">{o.priceLabel}</span>
                             </button>
                           ))}
                         </div>
