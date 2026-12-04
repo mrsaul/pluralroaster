@@ -20,7 +20,9 @@ export function buildInvoiceSubject(
   const ref = `#${order.id.slice(0, 8).toUpperCase()}`;
   const placed = order.created_at ? new Date(order.created_at) : null;
   if (!placed || Number.isNaN(placed.getTime())) return `Commande ${ref}`;
-  const head = `Commande du ${PARIS_DATE.format(placed)} · N° ${ref}`;
+  // Written French uses an ordinal for the first of the month: "1er décembre".
+  const date = PARIS_DATE.format(placed).replace(/^1 /, "1er ");
+  const head = `Commande du ${date} · N° ${ref}`;
   return layout === "two-lines"
     ? `${head}\nPassée sur l'app PluralPro — cette facture correspond à votre commande.`
     : `${head} — passée sur l'app PluralPro`;
